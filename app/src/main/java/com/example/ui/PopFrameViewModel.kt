@@ -19,8 +19,11 @@ import com.example.model.PairLayoutMode
 import com.example.model.SystemWindowStatus
 import com.example.model.ThemePreference
 import com.example.model.WindowPreset
+import com.example.shizuku.ShizukuBridge
+import com.example.shizuku.ShizukuStatus
 import com.example.system.FloatingBubbleService
 import com.example.system.FloatingBubbleStore
+import com.example.system.SamsungPopupWindowService
 import com.example.system.SystemWindowDiagnostics
 import com.example.system.WindowLauncher
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +50,7 @@ data class PopFrameUiState(
     val selectedFilter: AppFilter = AppFilter.ALL,
     val settings: PopFrameSettings = PopFrameSettings(),
     val systemStatus: SystemWindowStatus? = null,
+    val shizukuStatus: ShizukuStatus = ShizukuStatus.NOT_INSTALLED,
     val stageBounds: NormalizedBounds = BuiltInPresets.all.first().bounds,
     val stageTargetAppPackage: String? = null,
     val screenWidthPx: Int = 1080,
@@ -89,9 +93,19 @@ class PopFrameViewModel(application: Application) : AndroidViewModel(application
     private var hasInitializedStageBounds = false
 
     init {
+        ShizukuBridge.initialize(appContext)
         refreshSystemDiagnostics()
         loadInstalledApps()
         observeCombinedState()
+        observeShizukuStatus()
+    }
+
+    private fun observeShizukuStatus() {
+        viewModelScope.launch {
+            ShizukuBridge.status.collect { status ->
+                _uiState.update { it.copy(shizukuStatus = status) }
+            }
+        }
     }
 
     /**
@@ -187,10 +201,12 @@ class PopFrameViewModel(application: Application) : AndroidViewModel(application
 
     fun refreshSystemDiagnostics(isInMultiWindow: Boolean = false) {
         val status = SystemWindowDiagnostics.inspect(appContext, isInMultiWindow)
+        val shizuku = ShizukuBridge.refreshStatus(appContext)
         val screen = WindowLauncher.getScreenSizePx(appContext)
         _uiState.update {
             it.copy(
                 systemStatus = status,
+                shizukuStatus = shizuku,
                 screenWidthPx = screen.width,
                 screenHeightPx = screen.height
             )
@@ -231,6 +247,80 @@ class PopFrameViewModel(application: Application) : AndroidViewModel(application
                 FloatingBubbleService.hideAllBubbles(appContext)
             }
         }
+    }
+
+    fun setUseShizukuPopupForApps(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepository.setUseShizukuPopupForApps(enabled)
+        }
+    }
+
+    fun requestShizukuPermission() {
+        val ok = ShizukuBridge.requestPermission()
+        if (!ok) {
+            _events.tryEmit(PopFrameEvent.ShowMessage("Start Shizuku via Wireless Debugging first"))
+        }
+    }
+
+    fun enableSystemFlagsViaShizuku() {
+        viewModelScope.launch {
+            _events.emit(PopFrameEvent.ShowMessage("Applying force-resizable flags via Shizuku…"))
+            val ok = ShizukuBridge.enableSystemFlags(appContext)
+            refreshSystemDiagnostics()
+            if (ok) {
+                _events.emit(PopFrameEvent.ShowMessage("All 3 Force-Resizable & Freeform flags enabled!"))
+            } else {
+                _events.emit(PopFrameEvent.ShowMessage("Could not apply flags. Check Shizuku connection."))
+            }
+        }
+    }
+
+    fun openWebPopup(title: String, url: String) {
+        if (!SystemWindowDiagnostics.canDrawOverlays(appContext)) {
+            _events.tryEmit(PopFrameEvent.ShowMessage("Allow 'Display over other apps' first"))
+            SystemWindowDiagnostics.openOverlayPermissionSettings(appContext)
+            return
+        }
+        val ok = SamsungPopupWindowService.openWebPopup(appContext, title, url)
+        if (ok) {
+            _events.tryEmit(PopFrameEvent.ShowMessage("Opened $title in always-on-top pop-up"))
+        } else {
+            _events.tryEmit(PopFrameEvent.ShowMessage("Could not open floating pop-up window"))
+        }
+    }
+
+    fun openNotesPopup() {
+        if (!SystemWindowDiagnostics.canDrawOverlays(appContext)) {
+            _events.tryEmit(PopFrameEvent.ShowMessage("Allow 'Display over other apps' first"))
+            SystemWindowDiagnostics.openOverlayPermissionSettings(appContext)
+            return
+        }
+        SamsungPopupWindowService.openQuickNotesPopup(appContext)
+        _events.tryEmit(PopFrameEvent.ShowMessage("Opened Quick Notes always-on-top window"))
+    }
+
+    fun closeSamsungPopup() {
+        SamsungPopupWindowService.closePopup(appContext)
+        _events.tryEmit(PopFrameEvent.ShowMessage("Closed active pop-up window"))
+    }
+
+    fun launchAppInSamsungPopup(app: InstalledAppInfo) {
+        if (!SystemWindowDiagnostics.canDrawOverlays(appContext)) {
+            _events.tryEmit(PopFrameEvent.ShowMessage("Allow 'Display over other apps' first"))
+            SystemWindowDiagnostics.openOverlayPermissionSettings(appContext)
+            return
+        }
+        if (ShizukuBridge.refreshStatus(appContext) != ShizukuStatus.READY) {
+            _events.tryEmit(PopFrameEvent.ShowMessage("Connect Shizuku in the Pop-Ups tab to run any app always-on-top"))
+            return
+        }
+        SamsungPopupWindowService.openShizukuAppPopup(
+            context = appContext,
+            packageName = app.packageName,
+            activityName = app.activityName,
+            label = app.label
+        )
+        _events.tryEmit(PopFrameEvent.ShowMessage("Popped ${app.label} in Samsung-style always-on-top window"))
     }
 
     fun resumePoppedBubble(app: ActivePoppedApp) {
@@ -367,6 +457,24 @@ class PopFrameViewModel(application: Application) : AndroidViewModel(application
     ) {
         val state = _uiState.value
         val mode = overrideMode ?: state.settings.defaultLaunchMode
+
+        // When Shizuku is connected + overlay granted + enabled, use true always-on-top Samsung Pop-Up!
+        if (mode == LaunchMode.FREEFORM &&
+            overrideBounds == null &&
+            state.settings.useShizukuPopupForApps &&
+            state.shizukuStatus == ShizukuStatus.READY &&
+            SystemWindowDiagnostics.canDrawOverlays(appContext)
+        ) {
+            SamsungPopupWindowService.openShizukuAppPopup(
+                context = appContext,
+                packageName = app.packageName,
+                activityName = app.activityName,
+                label = app.label
+            )
+            _events.tryEmit(PopFrameEvent.ShowMessage("Popped ${app.label} (Always-On-Top via Shizuku)"))
+            return
+        }
+
         val bounds = overrideBounds ?: state.effectiveBoundsFor(app.packageName)
         val result = WindowLauncher.launchApp(
             context = appContext,

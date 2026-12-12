@@ -33,7 +33,8 @@ data class PopFrameSettings(
     val customPresets: List<WindowPreset> = emptyList(),
     val savedPairs: List<AppPairConfig> = emptyList(),
     val themePreference: ThemePreference = ThemePreference.DARK,
-    val floatingBubbleEnabled: Boolean = true
+    val floatingBubbleEnabled: Boolean = true,
+    val useShizukuPopupForApps: Boolean = true
 )
 
 class PopFramePreferencesRepository(private val context: Context) {
@@ -48,6 +49,7 @@ class PopFramePreferencesRepository(private val context: Context) {
         val SAVED_PAIRS_JSON = stringPreferencesKey("saved_pairs_json")
         val THEME_PREFERENCE = stringPreferencesKey("theme_preference")
         val FLOATING_BUBBLE_ENABLED = booleanPreferencesKey("floating_bubble_enabled")
+        val USE_SHIZUKU_POPUP = booleanPreferencesKey("use_shizuku_popup")
     }
 
     val settingsFlow: Flow<PopFrameSettings> = context.popFrameDataStore.data.map { prefs ->
@@ -71,7 +73,8 @@ class PopFramePreferencesRepository(private val context: Context) {
             customPresets = parseCustomPresets(prefs[Keys.CUSTOM_PRESETS_JSON]),
             savedPairs = parseAppPairs(prefs[Keys.SAVED_PAIRS_JSON]),
             themePreference = themePref,
-            floatingBubbleEnabled = prefs[Keys.FLOATING_BUBBLE_ENABLED] ?: true
+            floatingBubbleEnabled = prefs[Keys.FLOATING_BUBBLE_ENABLED] ?: true,
+            useShizukuPopupForApps = prefs[Keys.USE_SHIZUKU_POPUP] ?: true
         )
     }
 
@@ -105,6 +108,12 @@ class PopFramePreferencesRepository(private val context: Context) {
     suspend fun setFloatingBubbleEnabled(enabled: Boolean) {
         context.popFrameDataStore.edit { prefs ->
             prefs[Keys.FLOATING_BUBBLE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setUseShizukuPopupForApps(enabled: Boolean) {
+        context.popFrameDataStore.edit { prefs ->
+            prefs[Keys.USE_SHIZUKU_POPUP] = enabled
         }
     }
 

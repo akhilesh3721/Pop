@@ -3,8 +3,9 @@
     <string name="tile_label">Pop-Up App</string>
     <string name="tile_subtitle">Launch in window</string>
     <string name="nav_launch">Launch</string>
+    <string name="nav_mini_pop">Pop-Ups</string>
     <string name="nav_stage">Stage</string>
-    <string name="nav_setup">Force Setup</string>
+    <string name="nav_setup">Setup</string>
     <string name="search_apps_hint">Search installed apps…</string>
     <string name="pinned_dock_title">Quick Pop-Up Dock</string>
     <string name="presets_section_title">Window Geometry</string>

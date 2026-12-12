@@ -22,9 +22,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.BuildCircle
 import androidx.compose.material.icons.outlined.DashboardCustomize
+import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.BuildCircle
 import androidx.compose.material.icons.rounded.DashboardCustomize
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -65,6 +67,7 @@ import com.example.system.SystemWindowDiagnostics
 import com.example.ui.PopFrameEvent
 import com.example.ui.PopFrameViewModel
 import com.example.ui.screens.LaunchScreen
+import com.example.ui.screens.MiniPopupScreen
 import com.example.ui.screens.SetupScreen
 import com.example.ui.screens.StageScreen
 import com.example.ui.theme.PopFrameTheme
@@ -90,6 +93,12 @@ private enum class PopFrameDestination(
         labelRes = R.string.nav_launch,
         selectedIcon = Icons.Rounded.Apps,
         unselectedIcon = Icons.Outlined.Apps
+    ),
+    MINI_POP(
+        route = "mini_pop",
+        labelRes = R.string.nav_mini_pop,
+        selectedIcon = Icons.Rounded.PictureInPictureAlt,
+        unselectedIcon = Icons.Outlined.PictureInPictureAlt
     ),
     STAGE(
         route = "stage",
@@ -120,7 +129,7 @@ fun PopFrameApp(
         ThemePreference.SYSTEM -> isSystemInDarkTheme()
     }
 
-    // Re-check live Android Settings.Global & Overlay permission whenever returning from Settings
+    // Re-check live Android Settings.Global, Overlay, and Shizuku status on return
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshSystemDiagnostics(
             isInMultiWindow = SystemWindowDiagnostics.isActivityInMultiWindow(context)
@@ -272,11 +281,23 @@ fun PopFrameApp(
                                     onCycleTheme = viewModel::cycleThemePreference,
                                     onRefreshApps = viewModel::loadInstalledApps,
                                     onLaunchApp = { app, mode -> viewModel.launchApp(app, overrideMode = mode) },
+                                    onLaunchSamsungPopup = viewModel::launchAppInSamsungPopup,
                                     onTogglePin = { viewModel.togglePinned(it.packageName) },
                                     onCustomizeBounds = viewModel::openAppInStageEditor,
                                     onResetAppBounds = { viewModel.resetAppCustomBounds(it.packageName, it.label) },
                                     onPinHomeShortcut = viewModel::pinShortcutToHome,
                                     onGoToSetup = { navigateTo(PopFrameDestination.SETUP.route) }
+                                )
+                            }
+                            composable(PopFrameDestination.MINI_POP.route) {
+                                MiniPopupScreen(
+                                    uiState = uiState,
+                                    onOpenWebPopup = viewModel::openWebPopup,
+                                    onOpenNotesPopup = viewModel::openNotesPopup,
+                                    onCloseActivePopup = viewModel::closeSamsungPopup,
+                                    onToggleUseShizukuForApps = viewModel::setUseShizukuPopupForApps,
+                                    onRequestShizukuPermission = viewModel::requestShizukuPermission,
+                                    onEnableFlagsViaShizuku = viewModel::enableSystemFlagsViaShizuku
                                 )
                             }
                             composable(PopFrameDestination.STAGE.route) {

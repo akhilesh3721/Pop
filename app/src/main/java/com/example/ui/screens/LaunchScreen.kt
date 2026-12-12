@@ -126,6 +126,7 @@ fun LaunchScreen(
     onCycleTheme: () -> Unit,
     onRefreshApps: () -> Unit,
     onLaunchApp: (InstalledAppInfo, LaunchMode?) -> Unit,
+    onLaunchSamsungPopup: (InstalledAppInfo) -> Unit,
     onTogglePin: (InstalledAppInfo) -> Unit,
     onCustomizeBounds: (InstalledAppInfo) -> Unit,
     onResetAppBounds: (InstalledAppInfo) -> Unit,
@@ -436,8 +437,18 @@ fun LaunchScreen(
 
                 SheetActionItem(
                     icon = Icons.Rounded.PictureInPictureAlt,
-                    title = "Launch in Pop-Up Window",
-                    subtitle = if (hasCustomBounds) "Uses this app's custom saved geometry" else "Resumes in floating window + icon bubble",
+                    title = "Samsung Pop-Up (Always on Top)",
+                    subtitle = "True floating window via Shizuku (never hides when tapping behind)",
+                    testTag = "sheet_launch_samsung_popup",
+                    onClick = {
+                        sheetApp = null
+                        onLaunchSamsungPopup(selectedApp)
+                    }
+                )
+                SheetActionItem(
+                    icon = Icons.Rounded.OpenInNew,
+                    title = "Standard Freeform Pop-Up",
+                    subtitle = if (hasCustomBounds) "Uses this app's custom saved geometry" else "Uses Android freeform + floating resume bubble",
                     testTag = "sheet_launch_popup",
                     onClick = {
                         sheetApp = null
