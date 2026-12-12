@@ -12,7 +12,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - uses: android-actions/setup-android@v3
+      
       - name: Create debug keystore
         run: |
           keytool -genkeypair -v -keystore debug.keystore \
