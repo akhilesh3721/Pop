@@ -150,7 +150,12 @@ fun SetupScreen(
 
         // Live Android Global Flags Inspector
         item(key = "live_diagnostics") {
-            LiveDiagnosticsCard(status = status)
+            LiveDiagnosticsCard(
+                status = status,
+                onOpenOverlaySettings = {
+                    SystemWindowDiagnostics.openOverlayPermissionSettings(context)
+                }
+            )
         }
 
         // Step-by-Step Activator Card (Zero Root Required)
@@ -375,7 +380,10 @@ fun SetupScreen(
 }
 
 @Composable
-private fun LiveDiagnosticsCard(status: SystemWindowStatus?) {
+private fun LiveDiagnosticsCard(
+    status: SystemWindowStatus?,
+    onOpenOverlaySettings: () -> Unit
+) {
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -391,6 +399,11 @@ private fun LiveDiagnosticsCard(status: SystemWindowStatus?) {
                 style = MaterialTheme.typography.titleLarge
             )
 
+            FlagStatusRow(
+                title = "Floating Resume Bubble Overlay",
+                flagKey = "SYSTEM_ALERT_WINDOW",
+                enabled = status?.overlayPermissionGranted == true
+            )
             FlagStatusRow(
                 title = "Force Activities to be Resizable",
                 flagKey = "force_resizable_activities",
@@ -411,6 +424,19 @@ private fun LiveDiagnosticsCard(status: SystemWindowStatus?) {
                 flagKey = "development_settings_enabled",
                 enabled = status?.developerOptionsEnabled == true
             )
+
+            if (status?.overlayPermissionGranted != true) {
+                FilledTonalButton(
+                    onClick = onOpenOverlaySettings,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("setup_allow_overlay_button")
+                ) {
+                    Text("Allow Floating Resume Bubble Overlay")
+                }
+            }
         }
     }
 }

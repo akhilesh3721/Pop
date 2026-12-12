@@ -117,14 +117,15 @@ class QuickLaunchActivity : ComponentActivity() {
                 QuickLaunchOverlaySheet(
                     appsRepository = appsRepo,
                     prefsRepository = prefsRepo,
-                    onLaunch = { app, bounds, mode ->
+                    onLaunch = { app, bounds, mode, showBubble ->
                         val result = WindowLauncher.launchApp(
                             context = this@QuickLaunchActivity,
                             packageName = app.packageName,
                             activityName = app.activityName,
                             appLabel = app.label,
                             bounds = bounds,
-                            mode = mode
+                            mode = mode,
+                            showFloatingBubble = showBubble
                         )
                         if (result is LaunchResult.Failure) {
                             Toast.makeText(this@QuickLaunchActivity, result.message, Toast.LENGTH_SHORT).show()
@@ -154,7 +155,7 @@ class QuickLaunchActivity : ComponentActivity() {
 private fun QuickLaunchOverlaySheet(
     appsRepository: InstalledAppsRepository,
     prefsRepository: PopFramePreferencesRepository,
-    onLaunch: (InstalledAppInfo, NormalizedBounds, LaunchMode) -> Unit,
+    onLaunch: (InstalledAppInfo, NormalizedBounds, LaunchMode, Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     var apps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
@@ -305,12 +306,17 @@ private fun QuickLaunchOverlaySheet(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(14.dp))
                                     .clickable {
-                                        onLaunch(app, appBounds, settings.defaultLaunchMode)
+                                        onLaunch(
+                                            app,
+                                            appBounds,
+                                            settings.defaultLaunchMode,
+                                            settings.floatingBubbleEnabled
+                                        )
                                     }
                                     .padding(vertical = 8.dp, horizontal = 4.dp)
                             ) {
                                 AppIconImage(
-                                    drawable = app.icon,
+                                    packageName = app.packageName,
                                     contentDescription = app.label,
                                     size = 44.dp
                                 )

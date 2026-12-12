@@ -66,6 +66,7 @@ import com.example.ui.components.AppIconImage
 import com.example.ui.components.InteractiveWindowStage
 import com.example.ui.components.MiniPresetGlyph
 import com.example.ui.components.PairPreviewGlyph
+import com.example.ui.components.bouncyClickable
 import kotlin.math.roundToInt
 
 @Composable
@@ -128,7 +129,7 @@ fun StageScreen(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                     ) {
                         AppIconImage(
-                            drawable = targetApp.icon,
+                            packageName = targetApp.packageName,
                             contentDescription = targetApp.label,
                             size = 36.dp
                         )
@@ -216,7 +217,7 @@ fun StageScreen(
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onBoundsChange(preset.bounds) }
+                                    .bouncyClickable { onBoundsChange(preset.bounds) }
                                     .testTag("stage_snap_${preset.id}")
                             ) {
                                 Row(
@@ -421,7 +422,7 @@ fun StageScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(18.dp))
-                        .clickable { onLaunchAppPair(pair) }
+                        .bouncyClickable(pressedScale = 0.98f) { onLaunchAppPair(pair) }
                         .testTag("app_pair_card_${pair.id}")
                 ) {
                     Row(
@@ -601,7 +602,7 @@ private fun CreateAppPairDialog(
                                     }
                                     .padding(vertical = 8.dp, horizontal = 6.dp)
                             ) {
-                                AppIconImage(drawable = app.icon, contentDescription = app.label, size = 32.dp)
+                                AppIconImage(packageName = app.packageName, contentDescription = app.label, size = 32.dp)
                                 Text(
                                     text = app.label,
                                     style = MaterialTheme.typography.bodyLarge,
@@ -718,7 +719,7 @@ private fun AppSlotSelector(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.padding(10.dp)
         ) {
-            AppIconImage(drawable = app.icon, contentDescription = app.label, size = 34.dp)
+            AppIconImage(packageName = app.packageName, contentDescription = app.label, size = 34.dp)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = slotLabel,

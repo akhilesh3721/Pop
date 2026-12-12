@@ -1,11 +1,12 @@
 package com.example.model
 
-import android.graphics.drawable.Drawable
+import androidx.compose.runtime.Immutable
 
 /**
  * Normalized screen coordinates in [0f, 1f] so window geometry adapts cleanly
  * across phones, foldables, tablets, and orientation changes.
  */
+@Immutable
 data class NormalizedBounds(
     val left: Float,
     val top: Float,
@@ -59,6 +60,7 @@ enum class ThemePreference(val label: String) {
     LIGHT("Light")
 }
 
+@Immutable
 data class WindowPreset(
     val id: String,
     val name: String,
@@ -110,16 +112,21 @@ object BuiltInPresets {
     fun findById(id: String): WindowPreset? = all.firstOrNull { it.id == id }
 }
 
+/**
+ * Lightweight, Compose-@Immutable app metadata. Icons are loaded lazily off-thread via AppIconCache
+ * to keep memory usage minimal and list scrolling at 60/120 FPS.
+ */
+@Immutable
 data class InstalledAppInfo(
     val packageName: String,
     val activityName: String,
     val label: String,
-    val icon: Drawable?,
     val isSystemApp: Boolean,
     val targetSdkVersion: Int,
     val isExplicitlyResizable: Boolean
 )
 
+@Immutable
 data class AppPairConfig(
     val id: String,
     val name: String,
@@ -128,6 +135,15 @@ data class AppPairConfig(
     val layoutMode: PairLayoutMode
 )
 
+@Immutable
+data class ActivePoppedApp(
+    val packageName: String,
+    val activityName: String?,
+    val label: String,
+    val bounds: NormalizedBounds
+)
+
+@Immutable
 data class SystemWindowStatus(
     val androidVersionRelease: String,
     val apiLevel: Int,
@@ -136,7 +152,8 @@ data class SystemWindowStatus(
     val forceResizableEnabled: Boolean,
     val nonResizableMultiWindowEnabled: Boolean,
     val deviceSupportsFreeformFeature: Boolean,
-    val isRunningInMultiWindowNow: Boolean
+    val isRunningInMultiWindowNow: Boolean,
+    val overlayPermissionGranted: Boolean
 ) {
     val activeFlagCount: Int
         get() = listOf(

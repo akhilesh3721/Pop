@@ -17,6 +17,7 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.example.QuickLaunchActivity
+import com.example.model.ActivePoppedApp
 import com.example.model.InstalledAppInfo
 import com.example.model.LaunchMode
 import com.example.model.LaunchResult
@@ -56,13 +57,35 @@ object WindowLauncher {
         return Rect(left, top, right, bottom)
     }
 
+    /**
+     * Brings an already-popped app straight back to the foreground in its freeform pop-up window
+     * WITHOUT creating a duplicate task or killing/restarting the existing activity stack.
+     */
+    fun resumePoppedApp(
+        context: Context,
+        poppedApp: ActivePoppedApp
+    ): LaunchResult {
+        return launchApp(
+            context = context,
+            packageName = poppedApp.packageName,
+            activityName = poppedApp.activityName,
+            appLabel = poppedApp.label,
+            bounds = poppedApp.bounds,
+            mode = LaunchMode.FREEFORM,
+            showFloatingBubble = false,
+            forceNewTaskInstance = false
+        )
+    }
+
     fun launchApp(
         context: Context,
         packageName: String,
         activityName: String?,
         appLabel: String,
         bounds: NormalizedBounds,
-        mode: LaunchMode
+        mode: LaunchMode,
+        showFloatingBubble: Boolean = true,
+        forceNewTaskInstance: Boolean = false
     ): LaunchResult {
         val pm = context.packageManager
         val intent = if (!activityName.isNullOrBlank()) {
@@ -75,13 +98,28 @@ object WindowLauncher {
         } ?: return LaunchResult.Failure("Could not find a launchable entry for $appLabel.")
 
         val status = SystemWindowDiagnostics.inspect(context)
-        val rect = toPixelRect(context, bounds)
+        val cleanBounds = bounds.sanitized()
+        val rect = toPixelRect(context, cleanBounds)
 
-        intent.addFlags(
-            Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
-                Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT
-        )
+        // Key fix: Use REORDER_TO_FRONT + RESET_TASK_IF_NEEDED for freeform pop-ups so Android
+        // resumes the existing task cleanly instead of spawning/killing a duplicate instance.
+        val intentFlags = when (mode) {
+            LaunchMode.FREEFORM -> {
+                var f = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                    Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                if (forceNewTaskInstance) {
+                    f = f or Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+                }
+                f
+            }
+            LaunchMode.SPLIT_ADJACENT -> {
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            }
+        }
+        intent.addFlags(intentFlags)
 
         val optionsBundle: Bundle? = when (mode) {
             LaunchMode.FREEFORM -> {
@@ -96,7 +134,7 @@ object WindowLauncher {
             }
         }
 
-        return runCatching {
+        val launchOutcome = runCatching {
             context.startActivity(intent, optionsBundle)
             LaunchResult.Success(
                 appLabel = appLabel,
@@ -121,13 +159,30 @@ object WindowLauncher {
                 LaunchResult.Failure("Unable to open $appLabel: ${error.localizedMessage ?: "Permission blocked"}")
             }
         }
+
+        if (launchOutcome is LaunchResult.Success &&
+            mode == LaunchMode.FREEFORM &&
+            showFloatingBubble &&
+            SystemWindowDiagnostics.canDrawOverlays(context)
+        ) {
+            FloatingBubbleService.showOrUpdateBubble(
+                context = context,
+                packageName = packageName,
+                activityName = activityName,
+                label = appLabel,
+                bounds = cleanBounds
+            )
+        }
+
+        return launchOutcome
     }
 
     fun launchAppPair(
         context: Context,
         primaryApp: InstalledAppInfo,
         secondaryApp: InstalledAppInfo,
-        layoutMode: PairLayoutMode
+        layoutMode: PairLayoutMode,
+        showFloatingBubble: Boolean = true
     ): LaunchResult {
         val (firstBounds, secondBounds) = pairBoundsFor(layoutMode)
 
@@ -137,7 +192,9 @@ object WindowLauncher {
             activityName = primaryApp.activityName,
             appLabel = primaryApp.label,
             bounds = firstBounds,
-            mode = LaunchMode.FREEFORM
+            mode = LaunchMode.FREEFORM,
+            showFloatingBubble = showFloatingBubble,
+            forceNewTaskInstance = false
         )
         if (first is LaunchResult.Failure) return first
 
@@ -147,7 +204,9 @@ object WindowLauncher {
             activityName = secondaryApp.activityName,
             appLabel = secondaryApp.label,
             bounds = secondBounds,
-            mode = LaunchMode.FREEFORM
+            mode = LaunchMode.FREEFORM,
+            showFloatingBubble = showFloatingBubble,
+            forceNewTaskInstance = false
         )
         return when (second) {
             is LaunchResult.Failure -> second
@@ -198,7 +257,10 @@ object WindowLauncher {
             putExtra(QuickLaunchActivity.EXTRA_MODE, mode.name)
         }
 
-        val iconBitmap = renderBadgedShortcutBitmap(app.icon)
+        val appIconDrawable = runCatching {
+            context.packageManager.getApplicationIcon(app.packageName)
+        }.getOrNull()
+        val iconBitmap = renderBadgedShortcutBitmap(appIconDrawable)
         val shortcut = ShortcutInfoCompat.Builder(context, "popframe_${app.packageName}")
             .setShortLabel("${app.label} Pop")
             .setLongLabel("${app.label} (Pop-Up Window)")
@@ -214,7 +276,6 @@ object WindowLauncher {
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
-        // Draw app icon scaled slightly inside
         if (drawable != null) {
             drawable.setBounds(12, 12, size - 12, size - 12)
             drawable.draw(canvas)
@@ -223,7 +284,6 @@ object WindowLauncher {
             canvas.drawRoundRect(RectF(8f, 8f, size - 8f, size - 8f), 36f, 36f, bgPaint)
         }
 
-        // Draw PopFrame mini cyan window badge in bottom-right corner
         val badgeBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0F172A.toInt() }
         val badgeStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xFF00D1FF.toInt()

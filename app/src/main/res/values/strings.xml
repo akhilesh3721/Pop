@@ -35,4 +35,8 @@
     <string name="launch_pair_action">Launch Pair</string>
     <string name="setup_hero_title">Force Any App Resizable</string>
     <string name="setup_hero_subtitle">Unlock Android freeform windows and override non-resizable app locks</string>
+    <string name="bubble_card_title">Floating Resume Bubble</string>
+    <string name="bubble_grant_permission">Allow Overlay</string>
+    <string name="bubble_hide_all">Hide Bubbles</string>
+    <string name="bubble_notification_channel">Floating Pop-Up Bubbles</string>
 </resources>

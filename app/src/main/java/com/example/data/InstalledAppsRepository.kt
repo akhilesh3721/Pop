@@ -27,7 +27,7 @@ class InstalledAppsRepository(private val context: Context) {
             pm.queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
         }
 
-        val seenPackages = HashSet<String>()
+        val seenPackages = HashSet<String>(resolveInfos.size)
         resolveInfos
             .asSequence()
             .filter { info ->
@@ -40,17 +40,12 @@ class InstalledAppsRepository(private val context: Context) {
                 val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
                 val label = info.loadLabel(pm)?.toString()?.trim().orEmpty()
                     .ifEmpty { activityInfo.packageName }
-                val icon = runCatching { info.loadIcon(pm) }.getOrNull()
-
-                // Apps targeting API 24+ default to resizable unless explicitly locked;
-                // apps targeting API 36+ on large screens are forced resizable by the platform.
                 val likelyResizable = appInfo.targetSdkVersion >= Build.VERSION_CODES.N
 
                 InstalledAppInfo(
                     packageName = activityInfo.packageName,
                     activityName = activityInfo.name,
                     label = label,
-                    icon = icon,
                     isSystemApp = isSystem,
                     targetSdkVersion = appInfo.targetSdkVersion,
                     isExplicitlyResizable = likelyResizable

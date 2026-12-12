@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -31,7 +32,8 @@ data class PopFrameSettings(
     val perAppBounds: Map<String, NormalizedBounds> = emptyMap(),
     val customPresets: List<WindowPreset> = emptyList(),
     val savedPairs: List<AppPairConfig> = emptyList(),
-    val themePreference: ThemePreference = ThemePreference.DARK
+    val themePreference: ThemePreference = ThemePreference.DARK,
+    val floatingBubbleEnabled: Boolean = true
 )
 
 class PopFramePreferencesRepository(private val context: Context) {
@@ -45,6 +47,7 @@ class PopFramePreferencesRepository(private val context: Context) {
         val CUSTOM_PRESETS_JSON = stringPreferencesKey("custom_presets_json")
         val SAVED_PAIRS_JSON = stringPreferencesKey("saved_pairs_json")
         val THEME_PREFERENCE = stringPreferencesKey("theme_preference")
+        val FLOATING_BUBBLE_ENABLED = booleanPreferencesKey("floating_bubble_enabled")
     }
 
     val settingsFlow: Flow<PopFrameSettings> = context.popFrameDataStore.data.map { prefs ->
@@ -67,7 +70,8 @@ class PopFramePreferencesRepository(private val context: Context) {
             perAppBounds = parsePerAppBounds(prefs[Keys.PER_APP_BOUNDS_JSON]),
             customPresets = parseCustomPresets(prefs[Keys.CUSTOM_PRESETS_JSON]),
             savedPairs = parseAppPairs(prefs[Keys.SAVED_PAIRS_JSON]),
-            themePreference = themePref
+            themePreference = themePref,
+            floatingBubbleEnabled = prefs[Keys.FLOATING_BUBBLE_ENABLED] ?: true
         )
     }
 
@@ -95,6 +99,12 @@ class PopFramePreferencesRepository(private val context: Context) {
     suspend fun setThemePreference(theme: ThemePreference) {
         context.popFrameDataStore.edit { prefs ->
             prefs[Keys.THEME_PREFERENCE] = theme.name
+        }
+    }
+
+    suspend fun setFloatingBubbleEnabled(enabled: Boolean) {
+        context.popFrameDataStore.edit { prefs ->
+            prefs[Keys.FLOATING_BUBBLE_ENABLED] = enabled
         }
     }
 

@@ -1,11 +1,13 @@
 package com.example.ui
 
 import android.app.Application
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.InstalledAppsRepository
 import com.example.data.PopFramePreferencesRepository
 import com.example.data.PopFrameSettings
+import com.example.model.ActivePoppedApp
 import com.example.model.AppFilter
 import com.example.model.AppPairConfig
 import com.example.model.BuiltInPresets
@@ -17,20 +19,30 @@ import com.example.model.PairLayoutMode
 import com.example.model.SystemWindowStatus
 import com.example.model.ThemePreference
 import com.example.model.WindowPreset
+import com.example.system.FloatingBubbleService
+import com.example.system.FloatingBubbleStore
 import com.example.system.SystemWindowDiagnostics
 import com.example.system.WindowLauncher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+@Immutable
 data class PopFrameUiState(
     val isLoadingApps: Boolean = true,
     val allApps: List<InstalledAppInfo> = emptyList(),
+    val filteredApps: List<InstalledAppInfo> = emptyList(),
+    val pinnedApps: List<InstalledAppInfo> = emptyList(),
+    val allPresets: List<WindowPreset> = BuiltInPresets.all,
+    val activeBubbles: List<ActivePoppedApp> = emptyList(),
     val searchQuery: String = "",
     val selectedFilter: AppFilter = AppFilter.ALL,
     val settings: PopFrameSettings = PopFrameSettings(),
@@ -40,29 +52,6 @@ data class PopFrameUiState(
     val screenWidthPx: Int = 1080,
     val screenHeightPx: Int = 2400
 ) {
-    val allPresets: List<WindowPreset>
-        get() = BuiltInPresets.all + settings.customPresets
-
-    val pinnedApps: List<InstalledAppInfo>
-        get() = allApps.filter { it.packageName in settings.pinnedPackages }
-
-    val filteredApps: List<InstalledAppInfo>
-        get() {
-            val query = searchQuery.trim().lowercase()
-            return allApps.filter { app ->
-                val matchesFilter = when (selectedFilter) {
-                    AppFilter.ALL -> true
-                    AppFilter.PINNED -> app.packageName in settings.pinnedPackages
-                    AppFilter.USER -> !app.isSystemApp
-                    AppFilter.SYSTEM -> app.isSystemApp
-                }
-                val matchesQuery = query.isEmpty() ||
-                    app.label.lowercase().contains(query) ||
-                    app.packageName.lowercase().contains(query)
-                matchesFilter && matchesQuery
-            }
-        }
-
     val stageTargetApp: InstalledAppInfo?
         get() = stageTargetAppPackage?.let { pkg -> allApps.firstOrNull { it.packageName == pkg } }
 
@@ -72,7 +61,12 @@ data class PopFrameUiState(
 }
 
 sealed interface PopFrameEvent {
-    data class ShowMessage(val message: String, val actionLabel: String? = null, val goToSetup: Boolean = false) : PopFrameEvent
+    data class ShowMessage(
+        val message: String,
+        val actionLabel: String? = null,
+        val goToSetup: Boolean = false
+    ) : PopFrameEvent
+
     data object NavigateToStage : PopFrameEvent
 }
 
@@ -81,6 +75,10 @@ class PopFrameViewModel(application: Application) : AndroidViewModel(application
     private val appContext = application.applicationContext
     private val appsRepository = InstalledAppsRepository(appContext)
     private val prefsRepository = PopFramePreferencesRepository(appContext)
+
+    private val allAppsFlow = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
+    private val searchQueryFlow = MutableStateFlow("")
+    private val selectedFilterFlow = MutableStateFlow(AppFilter.ALL)
 
     private val _uiState = MutableStateFlow(PopFrameUiState())
     val uiState: StateFlow<PopFrameUiState> = _uiState.asStateFlow()
@@ -93,37 +91,93 @@ class PopFrameViewModel(application: Application) : AndroidViewModel(application
     init {
         refreshSystemDiagnostics()
         loadInstalledApps()
-        observeSettings()
+        observeCombinedState()
     }
 
-    private fun observeSettings() {
+    /**
+     * Performs all list filtering, pinning, and preset merging on Dispatchers.Default
+     * so the main Compose UI thread only receives ready-to-render immutable snapshots.
+     */
+    private fun observeCombinedState() {
         viewModelScope.launch {
-            prefsRepository.settingsFlow.collect { settings ->
-                _uiState.update { current ->
-                    val updatedStageBounds = if (!hasInitializedStageBounds) {
-                        hasInitializedStageBounds = true
-                        settings.defaultBounds
-                    } else {
-                        current.stageBounds
+            combine(
+                allAppsFlow,
+                prefsRepository.settingsFlow,
+                searchQueryFlow,
+                selectedFilterFlow,
+                FloatingBubbleStore.activeApps
+            ) { apps, settings, query, filter, bubbles ->
+                val pinnedSet = settings.pinnedPackages
+                val pinned = apps.filter { it.packageName in pinnedSet }
+                val cleanQuery = query.trim().lowercase()
+                val filtered = apps.filter { app ->
+                    val matchesFilter = when (filter) {
+                        AppFilter.ALL -> true
+                        AppFilter.PINNED -> app.packageName in pinnedSet
+                        AppFilter.USER -> !app.isSystemApp
+                        AppFilter.SYSTEM -> app.isSystemApp
                     }
-                    current.copy(
-                        settings = settings,
-                        stageBounds = updatedStageBounds
-                    )
+                    val matchesQuery = cleanQuery.isEmpty() ||
+                        app.label.lowercase().contains(cleanQuery) ||
+                        app.packageName.lowercase().contains(cleanQuery)
+                    matchesFilter && matchesQuery
                 }
+                CombinedSnapshot(
+                    allApps = apps,
+                    filteredApps = filtered,
+                    pinnedApps = pinned,
+                    allPresets = BuiltInPresets.all + settings.customPresets,
+                    settings = settings,
+                    searchQuery = query,
+                    selectedFilter = filter,
+                    activeBubbles = bubbles
+                )
             }
+                .flowOn(Dispatchers.Default)
+                .collect { snap ->
+                    _uiState.update { current ->
+                        val updatedStageBounds = if (!hasInitializedStageBounds) {
+                            hasInitializedStageBounds = true
+                            snap.settings.defaultBounds
+                        } else {
+                            current.stageBounds
+                        }
+                        current.copy(
+                            allApps = snap.allApps,
+                            filteredApps = snap.filteredApps,
+                            pinnedApps = snap.pinnedApps,
+                            allPresets = snap.allPresets,
+                            settings = snap.settings,
+                            searchQuery = snap.searchQuery,
+                            selectedFilter = snap.selectedFilter,
+                            activeBubbles = snap.activeBubbles,
+                            stageBounds = updatedStageBounds
+                        )
+                    }
+                }
         }
     }
+
+    private data class CombinedSnapshot(
+        val allApps: List<InstalledAppInfo>,
+        val filteredApps: List<InstalledAppInfo>,
+        val pinnedApps: List<InstalledAppInfo>,
+        val allPresets: List<WindowPreset>,
+        val settings: PopFrameSettings,
+        val searchQuery: String,
+        val selectedFilter: AppFilter,
+        val activeBubbles: List<ActivePoppedApp>
+    )
 
     fun loadInstalledApps() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingApps = true) }
             val apps = appsRepository.loadLaunchableApps()
             val screen = WindowLauncher.getScreenSizePx(appContext)
+            allAppsFlow.value = apps
             _uiState.update {
                 it.copy(
                     isLoadingApps = false,
-                    allApps = apps,
                     screenWidthPx = screen.width,
                     screenHeightPx = screen.height
                 )
@@ -144,11 +198,11 @@ class PopFrameViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun updateSearchQuery(query: String) {
-        _uiState.update { it.copy(searchQuery = query) }
+        searchQueryFlow.value = query
     }
 
     fun selectFilter(filter: AppFilter) {
-        _uiState.update { it.copy(selectedFilter = filter) }
+        selectedFilterFlow.value = filter
     }
 
     fun selectPreset(preset: WindowPreset) {
@@ -168,6 +222,31 @@ class PopFrameViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             prefsRepository.setDefaultLaunchMode(mode)
         }
+    }
+
+    fun setFloatingBubbleEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepository.setFloatingBubbleEnabled(enabled)
+            if (!enabled) {
+                FloatingBubbleService.hideAllBubbles(appContext)
+            }
+        }
+    }
+
+    fun resumePoppedBubble(app: ActivePoppedApp) {
+        val result = WindowLauncher.resumePoppedApp(appContext, app)
+        if (result is LaunchResult.Failure) {
+            _events.tryEmit(PopFrameEvent.ShowMessage(result.message))
+        }
+    }
+
+    fun dismissPoppedBubble(packageName: String) {
+        FloatingBubbleService.removeBubble(appContext, packageName)
+    }
+
+    fun hideAllBubbles() {
+        FloatingBubbleService.hideAllBubbles(appContext)
+        _events.tryEmit(PopFrameEvent.ShowMessage("Hidden floating resume bubbles"))
     }
 
     fun cycleThemePreference() {
@@ -265,7 +344,8 @@ class PopFrameViewModel(application: Application) : AndroidViewModel(application
             activityName = app.activityName,
             appLabel = app.label,
             bounds = bounds,
-            mode = mode
+            mode = mode,
+            showFloatingBubble = state.settings.floatingBubbleEnabled
         )
         handleLaunchResult(result)
     }
@@ -315,7 +395,8 @@ class PopFrameViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun launchAppPair(pair: AppPairConfig) {
-        val apps = _uiState.value.allApps
+        val state = _uiState.value
+        val apps = state.allApps
         val primary = apps.firstOrNull { it.packageName == pair.primaryPackage }
         val secondary = apps.firstOrNull { it.packageName == pair.secondaryPackage }
         if (primary == null || secondary == null) {
@@ -326,7 +407,8 @@ class PopFrameViewModel(application: Application) : AndroidViewModel(application
             context = appContext,
             primaryApp = primary,
             secondaryApp = secondary,
-            layoutMode = pair.layoutMode
+            layoutMode = pair.layoutMode,
+            showFloatingBubble = state.settings.floatingBubbleEnabled
         )
         handleLaunchResult(result)
     }
@@ -348,7 +430,7 @@ class PopFrameViewModel(application: Application) : AndroidViewModel(application
                     )
                 } else {
                     _events.tryEmit(
-                        PopFrameEvent.ShowMessage("Launched ${result.appLabel} in ${result.mode.label}")
+                        PopFrameEvent.ShowMessage("Popped ${result.appLabel}")
                     )
                 }
             }

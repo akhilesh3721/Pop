@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import com.example.R
@@ -33,6 +34,7 @@ object SystemWindowDiagnostics {
 
         val hasFreeformFeature =
             context.packageManager.hasSystemFeature(PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT)
+        val canDrawOverlays = Settings.canDrawOverlays(context)
 
         return SystemWindowStatus(
             androidVersionRelease = Build.VERSION.RELEASE ?: "Android",
@@ -42,8 +44,32 @@ object SystemWindowDiagnostics {
             forceResizableEnabled = forceResizableEnabled,
             nonResizableMultiWindowEnabled = nonResizableMwEnabled,
             deviceSupportsFreeformFeature = hasFreeformFeature,
-            isRunningInMultiWindowNow = isInMultiWindowNow
+            isRunningInMultiWindowNow = isInMultiWindowNow,
+            overlayPermissionGranted = canDrawOverlays
         )
+    }
+
+    fun canDrawOverlays(context: Context): Boolean = Settings.canDrawOverlays(context)
+
+    fun openOverlayPermissionSettings(context: Context): Boolean {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:${context.packageName}")
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrElse {
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+                true
+            }.getOrDefault(false)
+        }
     }
 
     private fun readGlobalInt(

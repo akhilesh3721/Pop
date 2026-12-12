@@ -4,6 +4,10 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -116,7 +120,7 @@ fun PopFrameApp(
         ThemePreference.SYSTEM -> isSystemInDarkTheme()
     }
 
-    // Re-check live Android Settings.Global flags whenever returning from Developer Options
+    // Re-check live Android Settings.Global & Overlay permission whenever returning from Settings
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshSystemDiagnostics(
             isInMultiWindow = SystemWindowDiagnostics.isActivityInMultiWindow(context)
@@ -240,6 +244,14 @@ fun PopFrameApp(
                         NavHost(
                             navController = navController,
                             startDestination = PopFrameDestination.LAUNCH.route,
+                            enterTransition = {
+                                fadeIn(tween(200)) + scaleIn(initialScale = 0.98f, animationSpec = tween(200))
+                            },
+                            exitTransition = { fadeOut(tween(150)) },
+                            popEnterTransition = {
+                                fadeIn(tween(200)) + scaleIn(initialScale = 0.98f, animationSpec = tween(200))
+                            },
+                            popExitTransition = { fadeOut(tween(150)) },
                             modifier = Modifier
                                 .widthIn(max = 760.dp)
                                 .fillMaxSize()
@@ -251,6 +263,10 @@ fun PopFrameApp(
                                     onFilterSelect = viewModel::selectFilter,
                                     onPresetSelect = viewModel::selectPreset,
                                     onLaunchModeChange = viewModel::setLaunchMode,
+                                    onToggleFloatingBubble = viewModel::setFloatingBubbleEnabled,
+                                    onResumeActiveBubble = viewModel::resumePoppedBubble,
+                                    onDismissActiveBubble = viewModel::dismissPoppedBubble,
+                                    onHideAllBubbles = viewModel::hideAllBubbles,
                                     onCycleTheme = viewModel::cycleThemePreference,
                                     onRefreshApps = viewModel::loadInstalledApps,
                                     onLaunchApp = { app, mode -> viewModel.launchApp(app, overrideMode = mode) },

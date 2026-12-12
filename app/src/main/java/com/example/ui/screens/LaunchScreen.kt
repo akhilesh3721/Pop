@@ -1,18 +1,34 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,6 +40,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AddToHomeScreen
+import androidx.compose.material.icons.rounded.BubbleChart
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Contrast
@@ -39,6 +56,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Splitscreen
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -53,7 +71,9 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -65,20 +85,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.model.ActivePoppedApp
 import com.example.model.AppFilter
 import com.example.model.InstalledAppInfo
 import com.example.model.LaunchMode
 import com.example.model.SystemWindowStatus
 import com.example.model.ThemePreference
 import com.example.model.WindowPreset
+import com.example.system.SystemWindowDiagnostics
 import com.example.ui.PopFrameUiState
 import com.example.ui.components.AppIconImage
 import com.example.ui.components.MiniPresetGlyph
+import com.example.ui.components.bouncyClickable
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,6 +112,10 @@ fun LaunchScreen(
     onFilterSelect: (AppFilter) -> Unit,
     onPresetSelect: (WindowPreset) -> Unit,
     onLaunchModeChange: (LaunchMode) -> Unit,
+    onToggleFloatingBubble: (Boolean) -> Unit,
+    onResumeActiveBubble: (ActivePoppedApp) -> Unit,
+    onDismissActiveBubble: (String) -> Unit,
+    onHideAllBubbles: () -> Unit,
     onCycleTheme: () -> Unit,
     onRefreshApps: () -> Unit,
     onLaunchApp: (InstalledAppInfo, LaunchMode?) -> Unit,
@@ -98,15 +126,19 @@ fun LaunchScreen(
     onGoToSetup: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     var sheetApp by remember { mutableStateOf<InstalledAppInfo?>(null) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { /* Notification is optional enhancement; bubble works regardless */ }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Brand Header + Launch Mode Toggle
-        item(key = "header") {
+        item(key = "header", contentType = "header") {
             LaunchHeader(
                 launchMode = uiState.settings.defaultLaunchMode,
                 themePreference = uiState.settings.themePreference,
@@ -116,9 +148,33 @@ fun LaunchScreen(
             )
         }
 
+        // Floating Resume Bubble Control Card (solves popped app getting hidden/killed on outside tap)
+        item(key = "floating_bubble_card", contentType = "bubble_card") {
+            FloatingBubbleControlCard(
+                overlayGranted = uiState.systemStatus?.overlayPermissionGranted == true,
+                bubbleEnabled = uiState.settings.floatingBubbleEnabled,
+                activeBubbles = uiState.activeBubbles,
+                onGrantOverlay = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    SystemWindowDiagnostics.openOverlayPermissionSettings(context)
+                },
+                onToggleEnabled = { enabled ->
+                    if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    onToggleFloatingBubble(enabled)
+                },
+                onResumeBubble = onResumeActiveBubble,
+                onRemoveBubble = onDismissActiveBubble,
+                onHideAll = onHideAllBubbles
+            )
+        }
+
         // System Freeform / Force-Resizable Readiness Pill
         uiState.systemStatus?.let { status ->
-            item(key = "readiness_card") {
+            item(key = "readiness_card", contentType = "readiness") {
                 SystemReadinessBanner(
                     status = status,
                     onOpenSetup = onGoToSetup
@@ -128,7 +184,7 @@ fun LaunchScreen(
 
         // Pinned Quick Pop-Up Dock
         if (uiState.pinnedApps.isNotEmpty()) {
-            item(key = "pinned_dock") {
+            item(key = "pinned_dock", contentType = "pinned_dock") {
                 PinnedDockSection(
                     pinnedApps = uiState.pinnedApps,
                     perAppBounds = uiState.settings.perAppBounds.keys,
@@ -139,7 +195,7 @@ fun LaunchScreen(
         }
 
         // Window Geometry Presets Strip
-        item(key = "presets_strip") {
+        item(key = "presets_strip", contentType = "presets") {
             PresetStripSection(
                 presets = uiState.allPresets,
                 activePresetId = uiState.settings.activePresetId,
@@ -148,7 +204,7 @@ fun LaunchScreen(
         }
 
         // Search + Filter Chips
-        item(key = "search_and_filters") {
+        item(key = "search_and_filters", contentType = "search") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = uiState.searchQuery,
@@ -212,8 +268,7 @@ fun LaunchScreen(
             }
         }
 
-        // Installed Apps Section Header
-        item(key = "apps_count_header") {
+        item(key = "apps_count_header", contentType = "section_header") {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -233,7 +288,7 @@ fun LaunchScreen(
         }
 
         if (uiState.isLoadingApps) {
-            item(key = "loading_apps") {
+            item(key = "loading_apps", contentType = "loading") {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -244,7 +299,7 @@ fun LaunchScreen(
                 }
             }
         } else if (uiState.filteredApps.isEmpty()) {
-            item(key = "empty_apps") {
+            item(key = "empty_apps", contentType = "empty") {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -285,7 +340,8 @@ fun LaunchScreen(
         } else {
             items(
                 items = uiState.filteredApps,
-                key = { it.packageName }
+                key = { it.packageName },
+                contentType = { "app_row" }
             ) { app ->
                 val isPinned = app.packageName in uiState.settings.pinnedPackages
                 val hasCustomBounds = app.packageName in uiState.settings.perAppBounds
@@ -295,12 +351,19 @@ fun LaunchScreen(
                     hasCustomBounds = hasCustomBounds,
                     defaultMode = uiState.settings.defaultLaunchMode,
                     onLaunch = { onLaunchApp(app, null) },
-                    onMoreClick = { sheetApp = app }
+                    onMoreClick = { sheetApp = app },
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = tween(180),
+                        placementSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        )
+                    )
                 )
             }
         }
 
-        item(key = "bottom_spacer") {
+        item(key = "bottom_spacer", contentType = "spacer") {
             Spacer(modifier = Modifier.height(16.dp))
         }
     }
@@ -327,7 +390,7 @@ fun LaunchScreen(
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
                 ) {
                     AppIconImage(
-                        drawable = selectedApp.icon,
+                        packageName = selectedApp.packageName,
                         contentDescription = selectedApp.label,
                         size = 48.dp
                     )
@@ -356,7 +419,7 @@ fun LaunchScreen(
                 SheetActionItem(
                     icon = Icons.Rounded.PictureInPictureAlt,
                     title = "Launch in Pop-Up Window",
-                    subtitle = if (hasCustomBounds) "Uses this app's custom saved geometry" else "Uses active window preset",
+                    subtitle = if (hasCustomBounds) "Uses this app's custom saved geometry" else "Resumes in floating window + icon bubble",
                     testTag = "sheet_launch_popup",
                     onClick = {
                         sheetApp = null
@@ -423,6 +486,173 @@ fun LaunchScreen(
 }
 
 @Composable
+private fun FloatingBubbleControlCard(
+    overlayGranted: Boolean,
+    bubbleEnabled: Boolean,
+    activeBubbles: List<ActivePoppedApp>,
+    onGrantOverlay: () -> Unit,
+    onToggleEnabled: (Boolean) -> Unit,
+    onResumeBubble: (ActivePoppedApp) -> Unit,
+    onRemoveBubble: (String) -> Unit,
+    onHideAll: () -> Unit
+) {
+    val accent = if (overlayGranted && bubbleEnabled) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.secondary
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("floating_bubble_control_card")
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.16f))
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.BubbleChart,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.bubble_card_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (!overlayGranted) {
+                            "Show a floating icon to resume popped apps when you tap away"
+                        } else if (bubbleEnabled) {
+                            "Tap bubble anytime to resume without killing • Drag to × to close"
+                        } else {
+                            "Turn on to keep a floating resume icon over other apps"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                if (overlayGranted) {
+                    Switch(
+                        checked = bubbleEnabled,
+                        onCheckedChange = onToggleEnabled,
+                        modifier = Modifier.testTag("toggle_floating_bubble_switch")
+                    )
+                } else {
+                    Button(
+                        onClick = onGrantOverlay,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.testTag("grant_overlay_permission_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.bubble_grant_permission),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = activeBubbles.isNotEmpty(),
+                enter = fadeIn(tween(180)) + expandVertically(),
+                exit = fadeOut(tween(150)) + shrinkVertically()
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Active Bubbles (${activeBubbles.size}) — Tap to Resume",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        TextButton(
+                            onClick = onHideAll,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.testTag("hide_all_bubbles_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.bubble_hide_all),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(activeBubbles, key = { "active_${it.packageName}" }) { popped ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .bouncyClickable { onResumeBubble(popped) }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
+                                ) {
+                                    AppIconImage(
+                                        packageName = popped.packageName,
+                                        contentDescription = popped.label,
+                                        size = 28.dp
+                                    )
+                                    Text(
+                                        text = popped.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.width(74.dp)
+                                    )
+                                    IconButton(
+                                        onClick = { onRemoveBubble(popped.packageName) },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Remove ${popped.label} bubble",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun LaunchHeader(
     launchMode: LaunchMode,
     themePreference: ThemePreference,
@@ -478,58 +708,79 @@ private fun LaunchHeader(
             }
         }
 
-        // Launch Mode Segmented Toggle
+        // Smooth Spring-Animated Segmented Launch Mode Toggle
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surfaceContainer,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
         ) {
-            Row(
+            BoxWithConstraints(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    .fillMaxSize()
+                    .padding(4.dp)
             ) {
-                LaunchMode.entries.forEach { mode ->
-                    val selected = launchMode == mode
-                    val bg = if (selected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        Color.Transparent
-                    }
-                    val contentColor = if (selected) {
-                        MaterialTheme.colorScheme.onPrimary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(bg)
-                            .clickable { onLaunchModeChange(mode) }
-                            .testTag("launch_mode_${mode.name.lowercase()}")
-                    ) {
-                        Icon(
-                            imageVector = if (mode == LaunchMode.FREEFORM) {
-                                Icons.Rounded.PictureInPictureAlt
+                val segmentWidth = maxWidth / 2f
+                val indicatorOffset by animateDpAsState(
+                    targetValue = if (launchMode == LaunchMode.FREEFORM) 0.dp else segmentWidth,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    label = "mode_pill_offset"
+                )
+
+                // Sliding active pill
+                Box(
+                    modifier = Modifier
+                        .offset(x = indicatorOffset)
+                        .width(segmentWidth)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.primary)
+                )
+
+                Row(modifier = Modifier.fillMaxSize()) {
+                    LaunchMode.entries.forEach { mode ->
+                        val selected = launchMode == mode
+                        val contentColor by animateColorAsState(
+                            targetValue = if (selected) {
+                                MaterialTheme.colorScheme.onPrimary
                             } else {
-                                Icons.Rounded.Splitscreen
+                                MaterialTheme.colorScheme.onSurfaceVariant
                             },
-                            contentDescription = null,
-                            tint = contentColor,
-                            modifier = Modifier.size(18.dp)
+                            animationSpec = tween(180),
+                            label = "mode_text_color"
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = mode.label,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = contentColor
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onLaunchModeChange(mode) }
+                                .testTag("launch_mode_${mode.name.lowercase()}")
+                        ) {
+                            Icon(
+                                imageVector = if (mode == LaunchMode.FREEFORM) {
+                                    Icons.Rounded.PictureInPictureAlt
+                                } else {
+                                    Icons.Rounded.Splitscreen
+                                },
+                                contentDescription = null,
+                                tint = contentColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = mode.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = contentColor
+                            )
+                        }
                     }
                 }
             }
@@ -559,7 +810,7 @@ private fun SystemReadinessBanner(
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(Brush.horizontalGradient(listOf(containerStart, containerEnd)))
-            .clickable(onClick = onOpenSetup)
+            .bouncyClickable(onClick = onOpenSetup)
             .testTag("system_readiness_banner")
     ) {
         Row(
@@ -625,10 +876,12 @@ private fun PinnedDockSection(
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onBackground
         )
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            items(items = pinnedApps, key = { "pin_${it.packageName}" }) { app ->
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(
+                items = pinnedApps,
+                key = { "pin_${it.packageName}" },
+                contentType = { "pinned_tile" }
+            ) { app ->
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -641,9 +894,10 @@ private fun PinnedDockSection(
                         }
                     ),
                     modifier = Modifier
+                        .animateItem()
                         .width(102.dp)
                         .clip(RoundedCornerShape(18.dp))
-                        .clickable { onLaunch(app) }
+                        .bouncyClickable { onLaunch(app) }
                         .testTag("pinned_app_${app.packageName}")
                 ) {
                     Column(
@@ -652,7 +906,7 @@ private fun PinnedDockSection(
                     ) {
                         Box(modifier = Modifier.fillMaxWidth()) {
                             AppIconImage(
-                                drawable = app.icon,
+                                packageName = app.packageName,
                                 contentDescription = app.label,
                                 size = 44.dp,
                                 modifier = Modifier.align(Alignment.Center)
@@ -702,26 +956,41 @@ private fun PresetStripSection(
             color = MaterialTheme.colorScheme.onBackground
         )
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(items = presets, key = { it.id }) { preset ->
+            items(
+                items = presets,
+                key = { it.id },
+                contentType = { "preset_chip" }
+            ) { preset ->
                 val isSelected = preset.id == activePresetId
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (isSelected) {
+                val bgColor by animateColorAsState(
+                    targetValue = if (isSelected) {
                         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerLow
                     },
+                    animationSpec = tween(180),
+                    label = "preset_bg"
+                )
+                val borderColor by animateColorAsState(
+                    targetValue = if (isSelected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    },
+                    animationSpec = tween(180),
+                    label = "preset_border"
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = bgColor,
                     border = BorderStroke(
                         width = if (isSelected) 1.5.dp else 1.dp,
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.outlineVariant
-                        }
+                        color = borderColor
                     ),
                     modifier = Modifier
                         .clip(RoundedCornerShape(16.dp))
-                        .clickable { onSelectPreset(preset) }
+                        .bouncyClickable { onSelectPreset(preset) }
                         .testTag("preset_chip_${preset.id}")
                 ) {
                     Row(
@@ -761,16 +1030,17 @@ private fun AppLaunchRowCard(
     hasCustomBounds: Boolean,
     defaultMode: LaunchMode,
     onLaunch: () -> Unit,
-    onMoreClick: () -> Unit
+    onMoreClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onLaunch)
+            .bouncyClickable(pressedScale = 0.98f, onClick = onLaunch)
             .testTag("app_card_${app.packageName}")
     ) {
         Row(
@@ -779,7 +1049,7 @@ private fun AppLaunchRowCard(
             modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp)
         ) {
             AppIconImage(
-                drawable = app.icon,
+                packageName = app.packageName,
                 contentDescription = app.label,
                 size = 44.dp
             )
@@ -810,31 +1080,26 @@ private fun AppLaunchRowCard(
                     }
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (hasCustomBounds) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        ) {
-                            Text(
-                                text = "Custom Frame",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    } else {
+                if (hasCustomBounds) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
                         Text(
-                            text = app.packageName,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = "Custom Frame",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
+                } else {
+                    Text(
+                        text = app.packageName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 

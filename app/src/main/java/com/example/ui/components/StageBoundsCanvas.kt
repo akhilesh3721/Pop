@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,7 +23,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,8 +51,8 @@ import com.example.system.WindowLauncher
 import kotlin.math.roundToInt
 
 /**
- * Interactive mini-screen stage where users drag the floating window body to move it
- * and drag the bottom-right coral-amber handle to resize it in real time.
+ * Interactive mini-screen stage with instant 1:1 finger dragging and smooth spring
+ * interpolation when snapping between window presets.
  */
 @Composable
 fun InteractiveWindowStage(
@@ -58,6 +64,23 @@ fun InteractiveWindowStage(
 ) {
     val latestBounds by rememberUpdatedState(bounds)
     val latestOnChange by rememberUpdatedState(onBoundsChange)
+    var isUserDragging by remember { mutableStateOf(false) }
+
+    val clean = bounds.sanitized()
+    val snapSpring = spring<Float>(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMediumLow
+    )
+    val animLeft by animateFloatAsState(clean.left, snapSpring, label = "stage_l")
+    val animTop by animateFloatAsState(clean.top, snapSpring, label = "stage_t")
+    val animRight by animateFloatAsState(clean.right, snapSpring, label = "stage_r")
+    val animBottom by animateFloatAsState(clean.bottom, snapSpring, label = "stage_b")
+
+    val displayBounds = if (isUserDragging) {
+        clean
+    } else {
+        NormalizedBounds(animLeft, animTop, animRight, animBottom).sanitized()
+    }
 
     val safeAspect = screenAspectRatio.coerceIn(0.45f, 1.35f)
     val primaryColor = MaterialTheme.colorScheme.primary
@@ -83,7 +106,6 @@ fun InteractiveWindowStage(
         val stageWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val stageHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
 
-        // Precision coordinate grid & phone status/gesture chrome
         Canvas(modifier = Modifier.fillMaxSize()) {
             val cols = 6
             val rows = 10
@@ -96,7 +118,6 @@ fun InteractiveWindowStage(
                 val y = size.height * (r / rows.toFloat())
                 drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
             }
-            // Center crosshair guides
             drawLine(
                 primaryColor.copy(alpha = 0.18f),
                 Offset(size.width / 2f, 0f),
@@ -109,7 +130,6 @@ fun InteractiveWindowStage(
                 Offset(size.width, size.height / 2f),
                 strokeWidth = 1.5f
             )
-            // Subtle bottom gesture pill
             val pillW = size.width * 0.28f
             val pillH = 4.dp.toPx()
             drawRoundRect(
@@ -120,13 +140,11 @@ fun InteractiveWindowStage(
             )
         }
 
-        val clean = bounds.sanitized()
-        val winLeftPx = (clean.left * stageWidthPx).roundToInt()
-        val winTopPx = (clean.top * stageHeightPx).roundToInt()
-        val winWidthDp = with(density) { (clean.widthFraction * stageWidthPx).toDp() }
-        val winHeightDp = with(density) { (clean.heightFraction * stageHeightPx).toDp() }
+        val winLeftPx = (displayBounds.left * stageWidthPx).roundToInt()
+        val winTopPx = (displayBounds.top * stageHeightPx).roundToInt()
+        val winWidthDp = with(density) { (displayBounds.widthFraction * stageWidthPx).toDp() }
+        val winHeightDp = with(density) { (displayBounds.heightFraction * stageHeightPx).toDp() }
 
-        // Draggable Floating Window Frame
         Box(
             modifier = Modifier
                 .offset { IntOffset(winLeftPx, winTopPx) }
@@ -142,7 +160,11 @@ fun InteractiveWindowStage(
                 )
                 .border(2.dp, primaryColor, RoundedCornerShape(16.dp))
                 .pointerInput(stageWidthPx, stageHeightPx) {
-                    detectDragGestures { change, dragAmount ->
+                    detectDragGestures(
+                        onDragStart = { isUserDragging = true },
+                        onDragEnd = { isUserDragging = false },
+                        onDragCancel = { isUserDragging = false }
+                    ) { change, dragAmount ->
                         change.consume()
                         val dx = dragAmount.x / stageWidthPx
                         val dy = dragAmount.y / stageHeightPx
@@ -163,7 +185,6 @@ fun InteractiveWindowStage(
                 }
                 .testTag("stage_draggable_window")
         ) {
-            // Simulated Window Titlebar
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
@@ -183,7 +204,6 @@ fun InteractiveWindowStage(
                 )
             }
 
-            // Center label inside window
             Text(
                 text = previewLabel,
                 style = MaterialTheme.typography.labelLarge,
@@ -195,14 +215,17 @@ fun InteractiveWindowStage(
                     .padding(horizontal = 12.dp)
             )
 
-            // Bottom-right Coral-Amber Resize Handle (48dp touch area)
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .size(48.dp)
                     .pointerInput(stageWidthPx, stageHeightPx) {
-                        detectDragGestures { change, dragAmount ->
+                        detectDragGestures(
+                            onDragStart = { isUserDragging = true },
+                            onDragEnd = { isUserDragging = false },
+                            onDragCancel = { isUserDragging = false }
+                        ) { change, dragAmount ->
                             change.consume()
                             val dx = dragAmount.x / stageWidthPx
                             val dy = dragAmount.y / stageHeightPx
@@ -241,9 +264,6 @@ fun InteractiveWindowStage(
     }
 }
 
-/**
- * Miniature wireframe screen showing a preset's exact floating window geometry.
- */
 @Composable
 fun MiniPresetGlyph(
     bounds: NormalizedBounds,
@@ -294,9 +314,6 @@ fun MiniPresetGlyph(
     }
 }
 
-/**
- * Miniature wireframe showing a dual-window App Pair layout.
- */
 @Composable
 fun PairPreviewGlyph(
     layoutMode: PairLayoutMode,
