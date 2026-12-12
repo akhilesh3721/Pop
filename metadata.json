@@ -1,0 +1,6 @@
+{
+  "name": "PopFrame",
+  "description": "Launch any Android app in a resizable floating pop-up window or split-screen layout with an interactive bounds editor, Quick Settings tile, and system freeform diagnostics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

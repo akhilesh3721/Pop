@@ -1,0 +1,913 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.AddToHomeScreen
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Contrast
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Splitscreen
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.model.AppFilter
+import com.example.model.InstalledAppInfo
+import com.example.model.LaunchMode
+import com.example.model.SystemWindowStatus
+import com.example.model.ThemePreference
+import com.example.model.WindowPreset
+import com.example.ui.PopFrameUiState
+import com.example.ui.components.AppIconImage
+import com.example.ui.components.MiniPresetGlyph
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LaunchScreen(
+    uiState: PopFrameUiState,
+    onSearchChange: (String) -> Unit,
+    onFilterSelect: (AppFilter) -> Unit,
+    onPresetSelect: (WindowPreset) -> Unit,
+    onLaunchModeChange: (LaunchMode) -> Unit,
+    onCycleTheme: () -> Unit,
+    onRefreshApps: () -> Unit,
+    onLaunchApp: (InstalledAppInfo, LaunchMode?) -> Unit,
+    onTogglePin: (InstalledAppInfo) -> Unit,
+    onCustomizeBounds: (InstalledAppInfo) -> Unit,
+    onResetAppBounds: (InstalledAppInfo) -> Unit,
+    onPinHomeShortcut: (InstalledAppInfo) -> Unit,
+    onGoToSetup: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var sheetApp by remember { mutableStateOf<InstalledAppInfo?>(null) }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Brand Header + Launch Mode Toggle
+        item(key = "header") {
+            LaunchHeader(
+                launchMode = uiState.settings.defaultLaunchMode,
+                themePreference = uiState.settings.themePreference,
+                onLaunchModeChange = onLaunchModeChange,
+                onCycleTheme = onCycleTheme,
+                onRefreshApps = onRefreshApps
+            )
+        }
+
+        // System Freeform / Force-Resizable Readiness Pill
+        uiState.systemStatus?.let { status ->
+            item(key = "readiness_card") {
+                SystemReadinessBanner(
+                    status = status,
+                    onOpenSetup = onGoToSetup
+                )
+            }
+        }
+
+        // Pinned Quick Pop-Up Dock
+        if (uiState.pinnedApps.isNotEmpty()) {
+            item(key = "pinned_dock") {
+                PinnedDockSection(
+                    pinnedApps = uiState.pinnedApps,
+                    perAppBounds = uiState.settings.perAppBounds.keys,
+                    onLaunch = { onLaunchApp(it, null) },
+                    onConfigure = { sheetApp = it }
+                )
+            }
+        }
+
+        // Window Geometry Presets Strip
+        item(key = "presets_strip") {
+            PresetStripSection(
+                presets = uiState.allPresets,
+                activePresetId = uiState.settings.activePresetId,
+                onSelectPreset = onPresetSelect
+            )
+        }
+
+        // Search + Filter Chips
+        item(key = "search_and_filters") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = uiState.searchQuery,
+                    onValueChange = onSearchChange,
+                    placeholder = { Text(stringResource(R.string.search_apps_hint)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = "Search apps"
+                        )
+                    },
+                    trailingIcon = {
+                        if (uiState.searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { onSearchChange("") },
+                                modifier = Modifier.testTag("clear_search_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Clear search"
+                                )
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("search_apps_input")
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    AppFilter.entries.forEach { filter ->
+                        val selected = uiState.selectedFilter == filter
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onFilterSelect(filter) },
+                            label = {
+                                Text(
+                                    text = filter.label,
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            ),
+                            modifier = Modifier.testTag("filter_chip_${filter.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+        }
+
+        // Installed Apps Section Header
+        item(key = "apps_count_header") {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.all_apps_section_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "${uiState.filteredApps.size} apps",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        if (uiState.isLoadingApps) {
+            item(key = "loading_apps") {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 48.dp)
+                ) {
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        } else if (uiState.filteredApps.isEmpty()) {
+            item(key = "empty_apps") {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PictureInPictureAlt,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Text(
+                            text = if (uiState.selectedFilter == AppFilter.PINNED) {
+                                "No pinned apps yet"
+                            } else {
+                                "No matching apps found"
+                            },
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = if (uiState.selectedFilter == AppFilter.PINNED) {
+                                "Tap the menu icon on any app to pin it to your Quick Pop-Up Dock."
+                            } else {
+                                "Try clearing your search or switching filters."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        } else {
+            items(
+                items = uiState.filteredApps,
+                key = { it.packageName }
+            ) { app ->
+                val isPinned = app.packageName in uiState.settings.pinnedPackages
+                val hasCustomBounds = app.packageName in uiState.settings.perAppBounds
+                AppLaunchRowCard(
+                    app = app,
+                    isPinned = isPinned,
+                    hasCustomBounds = hasCustomBounds,
+                    defaultMode = uiState.settings.defaultLaunchMode,
+                    onLaunch = { onLaunchApp(app, null) },
+                    onMoreClick = { sheetApp = app }
+                )
+            }
+        }
+
+        item(key = "bottom_spacer") {
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+
+    // Per-App Actions Bottom Sheet
+    sheetApp?.let { selectedApp ->
+        val isPinned = selectedApp.packageName in uiState.settings.pinnedPackages
+        val hasCustomBounds = selectedApp.packageName in uiState.settings.perAppBounds
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+        ModalBottomSheet(
+            onDismissRequest = { sheetApp = null },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 24.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                ) {
+                    AppIconImage(
+                        drawable = selectedApp.icon,
+                        contentDescription = selectedApp.label,
+                        size = 48.dp
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = selectedApp.label,
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = selectedApp.packageName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(vertical = 8.dp)
+                )
+
+                SheetActionItem(
+                    icon = Icons.Rounded.PictureInPictureAlt,
+                    title = "Launch in Pop-Up Window",
+                    subtitle = if (hasCustomBounds) "Uses this app's custom saved geometry" else "Uses active window preset",
+                    testTag = "sheet_launch_popup",
+                    onClick = {
+                        sheetApp = null
+                        onLaunchApp(selectedApp, LaunchMode.FREEFORM)
+                    }
+                )
+                SheetActionItem(
+                    icon = Icons.Rounded.Splitscreen,
+                    title = stringResource(R.string.launch_split_action),
+                    subtitle = "Open adjacent alongside current screen",
+                    testTag = "sheet_launch_split",
+                    onClick = {
+                        sheetApp = null
+                        onLaunchApp(selectedApp, LaunchMode.SPLIT_ADJACENT)
+                    }
+                )
+                SheetActionItem(
+                    icon = Icons.Rounded.Tune,
+                    title = stringResource(R.string.customize_bounds_action),
+                    subtitle = "Drag & resize an exact per-app window frame",
+                    testTag = "sheet_customize_bounds",
+                    onClick = {
+                        sheetApp = null
+                        onCustomizeBounds(selectedApp)
+                    }
+                )
+                SheetActionItem(
+                    icon = Icons.Rounded.PushPin,
+                    title = stringResource(
+                        if (isPinned) R.string.unpin_from_dock_action else R.string.pin_to_dock_action
+                    ),
+                    subtitle = "Show at top of PopFrame & Quick Settings tile",
+                    testTag = "sheet_toggle_pin",
+                    onClick = {
+                        sheetApp = null
+                        onTogglePin(selectedApp)
+                    }
+                )
+                SheetActionItem(
+                    icon = Icons.Rounded.AddToHomeScreen,
+                    title = stringResource(R.string.add_home_shortcut_action),
+                    subtitle = "Create a 1-tap floating launcher icon on Home",
+                    testTag = "sheet_add_home_shortcut",
+                    onClick = {
+                        sheetApp = null
+                        onPinHomeShortcut(selectedApp)
+                    }
+                )
+                AnimatedVisibility(visible = hasCustomBounds) {
+                    SheetActionItem(
+                        icon = Icons.Rounded.RestartAlt,
+                        title = stringResource(R.string.reset_bounds_action),
+                        subtitle = "Clear custom geometry saved for this app",
+                        testTag = "sheet_reset_bounds",
+                        onClick = {
+                            sheetApp = null
+                            onResetAppBounds(selectedApp)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LaunchHeader(
+    launchMode: LaunchMode,
+    themePreference: ThemePreference,
+    onLaunchModeChange: (LaunchMode) -> Unit,
+    onCycleTheme: () -> Unit,
+    onRefreshApps: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column {
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.displaySmall,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "Freeform & Resizable Window Launcher",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                IconButton(
+                    onClick = onRefreshApps,
+                    modifier = Modifier.testTag("refresh_apps_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Refresh installed apps",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
+                    onClick = onCycleTheme,
+                    modifier = Modifier.testTag("cycle_theme_button")
+                ) {
+                    val icon = when (themePreference) {
+                        ThemePreference.DARK -> Icons.Rounded.DarkMode
+                        ThemePreference.LIGHT -> Icons.Rounded.LightMode
+                        ThemePreference.SYSTEM -> Icons.Rounded.Contrast
+                    }
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = "Theme: ${themePreference.label}",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+
+        // Launch Mode Segmented Toggle
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                LaunchMode.entries.forEach { mode ->
+                    val selected = launchMode == mode
+                    val bg = if (selected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        Color.Transparent
+                    }
+                    val contentColor = if (selected) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(bg)
+                            .clickable { onLaunchModeChange(mode) }
+                            .testTag("launch_mode_${mode.name.lowercase()}")
+                    ) {
+                        Icon(
+                            imageVector = if (mode == LaunchMode.FREEFORM) {
+                                Icons.Rounded.PictureInPictureAlt
+                            } else {
+                                Icons.Rounded.Splitscreen
+                            },
+                            contentDescription = null,
+                            tint = contentColor,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = mode.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = contentColor
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SystemReadinessBanner(
+    status: SystemWindowStatus,
+    onOpenSetup: () -> Unit
+) {
+    val isReady = status.isFullyReady
+    val accent = if (isReady) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary
+    val containerStart = if (isReady) {
+        MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)
+    } else {
+        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+    }
+    val containerEnd = MaterialTheme.colorScheme.surfaceContainer
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+        color = Color.Transparent,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Brush.horizontalGradient(listOf(containerStart, containerEnd)))
+            .clickable(onClick = onOpenSetup)
+            .testTag("system_readiness_banner")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.2f))
+            ) {
+                Icon(
+                    imageVector = if (isReady) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isReady) {
+                        "Force-Resizable & Freeform Active"
+                    } else {
+                        "Freeform Flags: ${status.activeFlagCount}/3 Active"
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = if (isReady) {
+                        "Android ${status.androidVersionRelease} ready for floating windows"
+                    } else {
+                        "Tap to enable Force Resizable & Freeform in Developer Options"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                contentDescription = "Go to Force Setup",
+                tint = accent,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PinnedDockSection(
+    pinnedApps: List<InstalledAppInfo>,
+    perAppBounds: Set<String>,
+    onLaunch: (InstalledAppInfo) -> Unit,
+    onConfigure: (InstalledAppInfo) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = stringResource(R.string.pinned_dock_title),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(items = pinnedApps, key = { "pin_${it.packageName}" }) { app ->
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(
+                        1.dp,
+                        if (app.packageName in perAppBounds) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        }
+                    ),
+                    modifier = Modifier
+                        .width(102.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { onLaunch(app) }
+                        .testTag("pinned_app_${app.packageName}")
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(10.dp)
+                    ) {
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            AppIconImage(
+                                drawable = app.icon,
+                                contentDescription = app.label,
+                                size = 44.dp,
+                                modifier = Modifier.align(Alignment.Center)
+                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .clickable { onConfigure(app) }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Tune,
+                                    contentDescription = "Configure ${app.label}",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = app.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PresetStripSection(
+    presets: List<WindowPreset>,
+    activePresetId: String,
+    onSelectPreset: (WindowPreset) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = stringResource(R.string.presets_section_title),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(items = presets, key = { it.id }) { preset ->
+                val isSelected = preset.id == activePresetId
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+                    border = BorderStroke(
+                        width = if (isSelected) 1.5.dp else 1.dp,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        }
+                    ),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { onSelectPreset(preset) }
+                        .testTag("preset_chip_${preset.id}")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        MiniPresetGlyph(bounds = preset.bounds, active = isSelected)
+                        Column {
+                            Text(
+                                text = preset.name,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
+                            )
+                            Text(
+                                text = preset.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppLaunchRowCard(
+    app: InstalledAppInfo,
+    isPinned: Boolean,
+    hasCustomBounds: Boolean,
+    defaultMode: LaunchMode,
+    onLaunch: () -> Unit,
+    onMoreClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onLaunch)
+            .testTag("app_card_${app.packageName}")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp)
+        ) {
+            AppIconImage(
+                drawable = app.icon,
+                contentDescription = app.label,
+                size = 44.dp
+            )
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = app.label,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (isPinned) {
+                        Icon(
+                            imageVector = Icons.Rounded.PushPin,
+                            contentDescription = "Pinned",
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (hasCustomBounds) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = "Custom Frame",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = app.packageName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onLaunch)
+                    .testTag("launch_button_${app.packageName}")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.OpenInNew,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = if (defaultMode == LaunchMode.FREEFORM) "Pop" else "Split",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onMoreClick,
+                modifier = Modifier.testTag("more_button_${app.packageName}")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = "More options for ${app.label}",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetActionItem(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    ListItem(
+        headlineContent = {
+            Text(text = title, style = MaterialTheme.typography.titleMedium)
+        },
+        supportingContent = {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        },
+        leadingContent = {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    )
+}

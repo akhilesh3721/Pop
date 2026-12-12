@@ -1,0 +1,360 @@
+package com.example.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.InstalledAppsRepository
+import com.example.data.PopFramePreferencesRepository
+import com.example.data.PopFrameSettings
+import com.example.model.AppFilter
+import com.example.model.AppPairConfig
+import com.example.model.BuiltInPresets
+import com.example.model.InstalledAppInfo
+import com.example.model.LaunchMode
+import com.example.model.LaunchResult
+import com.example.model.NormalizedBounds
+import com.example.model.PairLayoutMode
+import com.example.model.SystemWindowStatus
+import com.example.model.ThemePreference
+import com.example.model.WindowPreset
+import com.example.system.SystemWindowDiagnostics
+import com.example.system.WindowLauncher
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class PopFrameUiState(
+    val isLoadingApps: Boolean = true,
+    val allApps: List<InstalledAppInfo> = emptyList(),
+    val searchQuery: String = "",
+    val selectedFilter: AppFilter = AppFilter.ALL,
+    val settings: PopFrameSettings = PopFrameSettings(),
+    val systemStatus: SystemWindowStatus? = null,
+    val stageBounds: NormalizedBounds = BuiltInPresets.all.first().bounds,
+    val stageTargetAppPackage: String? = null,
+    val screenWidthPx: Int = 1080,
+    val screenHeightPx: Int = 2400
+) {
+    val allPresets: List<WindowPreset>
+        get() = BuiltInPresets.all + settings.customPresets
+
+    val pinnedApps: List<InstalledAppInfo>
+        get() = allApps.filter { it.packageName in settings.pinnedPackages }
+
+    val filteredApps: List<InstalledAppInfo>
+        get() {
+            val query = searchQuery.trim().lowercase()
+            return allApps.filter { app ->
+                val matchesFilter = when (selectedFilter) {
+                    AppFilter.ALL -> true
+                    AppFilter.PINNED -> app.packageName in settings.pinnedPackages
+                    AppFilter.USER -> !app.isSystemApp
+                    AppFilter.SYSTEM -> app.isSystemApp
+                }
+                val matchesQuery = query.isEmpty() ||
+                    app.label.lowercase().contains(query) ||
+                    app.packageName.lowercase().contains(query)
+                matchesFilter && matchesQuery
+            }
+        }
+
+    val stageTargetApp: InstalledAppInfo?
+        get() = stageTargetAppPackage?.let { pkg -> allApps.firstOrNull { it.packageName == pkg } }
+
+    fun effectiveBoundsFor(packageName: String): NormalizedBounds {
+        return settings.perAppBounds[packageName] ?: settings.defaultBounds
+    }
+}
+
+sealed interface PopFrameEvent {
+    data class ShowMessage(val message: String, val actionLabel: String? = null, val goToSetup: Boolean = false) : PopFrameEvent
+    data object NavigateToStage : PopFrameEvent
+}
+
+class PopFrameViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val appContext = application.applicationContext
+    private val appsRepository = InstalledAppsRepository(appContext)
+    private val prefsRepository = PopFramePreferencesRepository(appContext)
+
+    private val _uiState = MutableStateFlow(PopFrameUiState())
+    val uiState: StateFlow<PopFrameUiState> = _uiState.asStateFlow()
+
+    private val _events = MutableSharedFlow<PopFrameEvent>(extraBufferCapacity = 8)
+    val events: SharedFlow<PopFrameEvent> = _events.asSharedFlow()
+
+    private var hasInitializedStageBounds = false
+
+    init {
+        refreshSystemDiagnostics()
+        loadInstalledApps()
+        observeSettings()
+    }
+
+    private fun observeSettings() {
+        viewModelScope.launch {
+            prefsRepository.settingsFlow.collect { settings ->
+                _uiState.update { current ->
+                    val updatedStageBounds = if (!hasInitializedStageBounds) {
+                        hasInitializedStageBounds = true
+                        settings.defaultBounds
+                    } else {
+                        current.stageBounds
+                    }
+                    current.copy(
+                        settings = settings,
+                        stageBounds = updatedStageBounds
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadInstalledApps() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingApps = true) }
+            val apps = appsRepository.loadLaunchableApps()
+            val screen = WindowLauncher.getScreenSizePx(appContext)
+            _uiState.update {
+                it.copy(
+                    isLoadingApps = false,
+                    allApps = apps,
+                    screenWidthPx = screen.width,
+                    screenHeightPx = screen.height
+                )
+            }
+        }
+    }
+
+    fun refreshSystemDiagnostics(isInMultiWindow: Boolean = false) {
+        val status = SystemWindowDiagnostics.inspect(appContext, isInMultiWindow)
+        val screen = WindowLauncher.getScreenSizePx(appContext)
+        _uiState.update {
+            it.copy(
+                systemStatus = status,
+                screenWidthPx = screen.width,
+                screenHeightPx = screen.height
+            )
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+    }
+
+    fun selectFilter(filter: AppFilter) {
+        _uiState.update { it.copy(selectedFilter = filter) }
+    }
+
+    fun selectPreset(preset: WindowPreset) {
+        viewModelScope.launch {
+            prefsRepository.selectPreset(preset)
+            _uiState.update {
+                if (it.stageTargetAppPackage == null) {
+                    it.copy(stageBounds = preset.bounds)
+                } else {
+                    it
+                }
+            }
+        }
+    }
+
+    fun setLaunchMode(mode: LaunchMode) {
+        viewModelScope.launch {
+            prefsRepository.setDefaultLaunchMode(mode)
+        }
+    }
+
+    fun cycleThemePreference() {
+        val current = _uiState.value.settings.themePreference
+        val next = when (current) {
+            ThemePreference.DARK -> ThemePreference.LIGHT
+            ThemePreference.LIGHT -> ThemePreference.SYSTEM
+            ThemePreference.SYSTEM -> ThemePreference.DARK
+        }
+        viewModelScope.launch {
+            prefsRepository.setThemePreference(next)
+        }
+    }
+
+    fun togglePinned(packageName: String) {
+        viewModelScope.launch {
+            prefsRepository.togglePinnedPackage(packageName)
+        }
+    }
+
+    fun updateStageBounds(bounds: NormalizedBounds) {
+        _uiState.update { it.copy(stageBounds = bounds.sanitized()) }
+    }
+
+    fun openAppInStageEditor(app: InstalledAppInfo) {
+        val existing = _uiState.value.effectiveBoundsFor(app.packageName)
+        _uiState.update {
+            it.copy(
+                stageTargetAppPackage = app.packageName,
+                stageBounds = existing
+            )
+        }
+        _events.tryEmit(PopFrameEvent.NavigateToStage)
+    }
+
+    fun clearStageTargetApp() {
+        _uiState.update {
+            it.copy(
+                stageTargetAppPackage = null,
+                stageBounds = it.settings.defaultBounds
+            )
+        }
+    }
+
+    fun saveStageBounds() {
+        val state = _uiState.value
+        val bounds = state.stageBounds.sanitized()
+        viewModelScope.launch {
+            val targetPkg = state.stageTargetAppPackage
+            if (targetPkg != null) {
+                prefsRepository.setAppCustomBounds(targetPkg, bounds)
+                val appName = state.stageTargetApp?.label ?: targetPkg
+                _events.emit(PopFrameEvent.ShowMessage("Saved custom window frame for $appName"))
+            } else {
+                prefsRepository.updateDefaultBounds(bounds)
+                _events.emit(PopFrameEvent.ShowMessage("Updated default pop-up window frame"))
+            }
+        }
+    }
+
+    fun resetAppCustomBounds(packageName: String, label: String) {
+        viewModelScope.launch {
+            prefsRepository.setAppCustomBounds(packageName, null)
+            _events.emit(PopFrameEvent.ShowMessage("$label now uses default window geometry"))
+        }
+    }
+
+    fun saveCustomPreset(name: String) {
+        val bounds = _uiState.value.stageBounds.sanitized()
+        viewModelScope.launch {
+            prefsRepository.addCustomPreset(name, bounds)
+            _events.emit(PopFrameEvent.ShowMessage("Saved preset \"${name.trim().ifEmpty { "Custom Frame" }}\""))
+        }
+    }
+
+    fun deleteCustomPreset(preset: WindowPreset) {
+        if (preset.isBuiltIn) return
+        viewModelScope.launch {
+            prefsRepository.deleteCustomPreset(preset.id)
+            _events.emit(PopFrameEvent.ShowMessage("Removed preset \"${preset.name}\""))
+        }
+    }
+
+    fun launchApp(
+        app: InstalledAppInfo,
+        overrideMode: LaunchMode? = null,
+        overrideBounds: NormalizedBounds? = null
+    ) {
+        val state = _uiState.value
+        val mode = overrideMode ?: state.settings.defaultLaunchMode
+        val bounds = overrideBounds ?: state.effectiveBoundsFor(app.packageName)
+        val result = WindowLauncher.launchApp(
+            context = appContext,
+            packageName = app.packageName,
+            activityName = app.activityName,
+            appLabel = app.label,
+            bounds = bounds,
+            mode = mode
+        )
+        handleLaunchResult(result)
+    }
+
+    fun pinShortcutToHome(app: InstalledAppInfo) {
+        val state = _uiState.value
+        val bounds = state.effectiveBoundsFor(app.packageName)
+        val ok = WindowLauncher.pinPopUpShortcutToHome(
+            context = appContext,
+            app = app,
+            bounds = bounds,
+            mode = state.settings.defaultLaunchMode
+        )
+        viewModelScope.launch {
+            if (ok) {
+                _events.emit(PopFrameEvent.ShowMessage("Requested home shortcut for ${app.label}"))
+            } else {
+                _events.emit(PopFrameEvent.ShowMessage("Your launcher does not support pinned shortcuts"))
+            }
+        }
+    }
+
+    fun saveAppPair(
+        name: String,
+        primaryApp: InstalledAppInfo,
+        secondaryApp: InstalledAppInfo,
+        layoutMode: PairLayoutMode
+    ) {
+        val cleanName = name.trim().ifEmpty { "${primaryApp.label} + ${secondaryApp.label}" }
+        val pair = AppPairConfig(
+            id = "pair_${System.currentTimeMillis()}",
+            name = cleanName,
+            primaryPackage = primaryApp.packageName,
+            secondaryPackage = secondaryApp.packageName,
+            layoutMode = layoutMode
+        )
+        viewModelScope.launch {
+            prefsRepository.addAppPair(pair)
+            _events.emit(PopFrameEvent.ShowMessage("Saved app pair \"$cleanName\""))
+        }
+    }
+
+    fun deleteAppPair(pairId: String) {
+        viewModelScope.launch {
+            prefsRepository.deleteAppPair(pairId)
+        }
+    }
+
+    fun launchAppPair(pair: AppPairConfig) {
+        val apps = _uiState.value.allApps
+        val primary = apps.firstOrNull { it.packageName == pair.primaryPackage }
+        val secondary = apps.firstOrNull { it.packageName == pair.secondaryPackage }
+        if (primary == null || secondary == null) {
+            _events.tryEmit(PopFrameEvent.ShowMessage("One of the paired apps is no longer installed"))
+            return
+        }
+        val result = WindowLauncher.launchAppPair(
+            context = appContext,
+            primaryApp = primary,
+            secondaryApp = secondary,
+            layoutMode = pair.layoutMode
+        )
+        handleLaunchResult(result)
+    }
+
+    fun emitMessage(message: String) {
+        _events.tryEmit(PopFrameEvent.ShowMessage(message))
+    }
+
+    private fun handleLaunchResult(result: LaunchResult) {
+        when (result) {
+            is LaunchResult.Success -> {
+                if (result.mode == LaunchMode.FREEFORM && !result.freeformFlagsActive) {
+                    _events.tryEmit(
+                        PopFrameEvent.ShowMessage(
+                            message = "Launched ${result.appLabel}. Enable Freeform in Setup if it opened fullscreen.",
+                            actionLabel = "Setup",
+                            goToSetup = true
+                        )
+                    )
+                } else {
+                    _events.tryEmit(
+                        PopFrameEvent.ShowMessage("Launched ${result.appLabel} in ${result.mode.label}")
+                    )
+                }
+            }
+            is LaunchResult.Failure -> {
+                _events.tryEmit(PopFrameEvent.ShowMessage(result.message))
+            }
+        }
+    }
+}
