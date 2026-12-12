@@ -42,6 +42,7 @@ enum class LaunchMode(val label: String) {
 }
 
 enum class PairLayoutMode(val label: String) {
+    POPUP_PLUS_MAIN("Pop-Up + Main"),
     TOP_BOTTOM("Top / Bottom"),
     LEFT_RIGHT("Left / Right"),
     CASCADE_FLOAT("Cascading Float")

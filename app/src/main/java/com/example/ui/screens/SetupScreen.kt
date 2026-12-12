@@ -210,6 +210,13 @@ fun SetupScreen(
                         done = false
                     )
 
+                    SetupStepRow(
+                        number = "4",
+                        title = "Keep Both Apps Open Together (No Root)",
+                        body = "On Android without root, tapping a fullscreen app pushes a pop-up behind it. Use 'Keep 2 Open' on the Launch tab or tap ⊞ in the floating bubble tray to open BOTH apps as non-overlapping freeform windows so you can interact with both at once.",
+                        done = false
+                    )
+
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxWidth()

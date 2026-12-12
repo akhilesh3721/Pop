@@ -35,6 +35,7 @@ import com.example.QuickLaunchActivity
 import com.example.R
 import com.example.model.ActivePoppedApp
 import com.example.model.NormalizedBounds
+import com.example.model.PairLayoutMode
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -80,6 +81,18 @@ class FloatingBubbleService : Service() {
             ACTION_RESUME_TOP -> {
                 FloatingBubbleStore.activeApps.value.firstOrNull()?.let { topApp ->
                     WindowLauncher.resumePoppedApp(applicationContext, topApp)
+                }
+                return START_STICKY
+            }
+            ACTION_TILE_TOP_TWO -> {
+                val active = FloatingBubbleStore.activeApps.value
+                if (active.size >= 2) {
+                    WindowLauncher.tileActivePair(
+                        context = applicationContext,
+                        first = active[0],
+                        second = active[1],
+                        layoutMode = PairLayoutMode.POPUP_PLUS_MAIN
+                    )
                 }
                 return START_STICKY
             }
@@ -217,7 +230,7 @@ class FloatingBubbleService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_tile_popframe)
             .setContentTitle(title)
             .setContentText(text)
@@ -225,6 +238,18 @@ class FloatingBubbleService : Service() {
             .setSilent(true)
             .setContentIntent(openAppIntent)
             .addAction(0, "Resume", resumeIntent)
+
+        if (active.size >= 2) {
+            val tileIntent = PendingIntent.getService(
+                this,
+                2004,
+                Intent(this, FloatingBubbleService::class.java).setAction(ACTION_TILE_TOP_TWO),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(0, "Both Open", tileIntent)
+        }
+
+        return builder
             .addAction(0, "Hide", hideIntent)
             .build()
     }
@@ -520,6 +545,27 @@ class FloatingBubbleService : Service() {
             tray.addView(itemWrap)
         }
 
+        // Keep Both Open (⊞) simultaneous tile button when 2+ apps are active
+        if (active.size >= 2) {
+            tray.addView(
+                createTrayActionButton(
+                    symbol = "⊞",
+                    bgColor = "#003647",
+                    textColor = "#00D1FF",
+                    description = "Keep top 2 apps open simultaneously"
+                ) {
+                    hideTray()
+                    pulseBubble()
+                    WindowLauncher.tileActivePair(
+                        context = applicationContext,
+                        first = active[0],
+                        second = active[1],
+                        layoutMode = PairLayoutMode.POPUP_PLUS_MAIN
+                    )
+                }
+            )
+        }
+
         // Quick Add (+) button to open QuickLaunchActivity
         tray.addView(
             createTrayActionButton(
@@ -741,6 +787,7 @@ class FloatingBubbleService : Service() {
         const val ACTION_SHOW_OR_UPDATE = "com.example.action.SHOW_OR_UPDATE_BUBBLE"
         const val ACTION_REMOVE_APP = "com.example.action.REMOVE_BUBBLE_APP"
         const val ACTION_RESUME_TOP = "com.example.action.RESUME_TOP_BUBBLE"
+        const val ACTION_TILE_TOP_TWO = "com.example.action.TILE_TOP_TWO_BUBBLES"
         const val ACTION_HIDE_ALL = "com.example.action.HIDE_ALL_BUBBLES"
 
         const val EXTRA_PACKAGE_NAME = "extra_pkg"

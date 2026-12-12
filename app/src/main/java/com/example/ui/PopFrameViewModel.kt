@@ -249,6 +249,36 @@ class PopFrameViewModel(application: Application) : AndroidViewModel(application
         _events.tryEmit(PopFrameEvent.ShowMessage("Hidden floating resume bubbles"))
     }
 
+    fun tileActiveBubbles(layoutMode: PairLayoutMode = PairLayoutMode.POPUP_PLUS_MAIN) {
+        val active = _uiState.value.activeBubbles
+        if (active.size < 2) {
+            _events.tryEmit(PopFrameEvent.ShowMessage("Pop at least 2 apps to keep both open simultaneously"))
+            return
+        }
+        val result = WindowLauncher.tileActivePair(
+            context = appContext,
+            first = active[0],
+            second = active[1],
+            layoutMode = layoutMode
+        )
+        handleLaunchResult(result)
+    }
+
+    fun launchDualAppsSimultaneously(
+        topPopUpApp: InstalledAppInfo,
+        bottomMainApp: InstalledAppInfo,
+        layoutMode: PairLayoutMode = PairLayoutMode.POPUP_PLUS_MAIN
+    ) {
+        val result = WindowLauncher.launchAppPair(
+            context = appContext,
+            primaryApp = topPopUpApp,
+            secondaryApp = bottomMainApp,
+            layoutMode = layoutMode,
+            showFloatingBubble = _uiState.value.settings.floatingBubbleEnabled
+        )
+        handleLaunchResult(result)
+    }
+
     fun cycleThemePreference() {
         val current = _uiState.value.settings.themePreference
         val next = when (current) {

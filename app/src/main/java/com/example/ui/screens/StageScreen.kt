@@ -574,7 +574,7 @@ private fun CreateAppPairDialog(
     var pairName by remember { mutableStateOf("") }
     var selectedFirst by remember { mutableStateOf(apps.first()) }
     var selectedSecond by remember { mutableStateOf(apps.getOrElse(1) { apps.first() }) }
-    var selectedLayout by remember { mutableStateOf(PairLayoutMode.TOP_BOTTOM) }
+    var selectedLayout by remember { mutableStateOf(PairLayoutMode.POPUP_PLUS_MAIN) }
     var pickingSlot by remember { mutableStateOf<Int?>(null) }
 
     AlertDialog(

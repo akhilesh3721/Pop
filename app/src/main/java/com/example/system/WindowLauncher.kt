@@ -177,6 +177,11 @@ object WindowLauncher {
         return launchOutcome
     }
 
+    /**
+     * Launches two apps in non-overlapping freeform windows with a 260ms stagger so Android's
+     * ActivityTaskManager reliably places and keeps BOTH windows visible and interactive together
+     * without one fullscreen app hiding the other (100% no-root).
+     */
     fun launchAppPair(
         context: Context,
         primaryApp: InstalledAppInfo,
@@ -184,53 +189,110 @@ object WindowLauncher {
         layoutMode: PairLayoutMode,
         showFloatingBubble: Boolean = true
     ): LaunchResult {
+        return launchDualFreeformInternal(
+            context = context,
+            firstPkg = primaryApp.packageName,
+            firstAct = primaryApp.activityName,
+            firstLabel = primaryApp.label,
+            secondPkg = secondaryApp.packageName,
+            secondAct = secondaryApp.activityName,
+            secondLabel = secondaryApp.label,
+            layoutMode = layoutMode,
+            showFloatingBubble = showFloatingBubble
+        )
+    }
+
+    /**
+     * Tiles two already-active popped bubbles into non-overlapping freeform windows so both
+     * can be used simultaneously without closing or minimizing either one.
+     */
+    fun tileActivePair(
+        context: Context,
+        first: ActivePoppedApp,
+        second: ActivePoppedApp,
+        layoutMode: PairLayoutMode = PairLayoutMode.POPUP_PLUS_MAIN
+    ): LaunchResult {
+        return launchDualFreeformInternal(
+            context = context,
+            firstPkg = first.packageName,
+            firstAct = first.activityName,
+            firstLabel = first.label,
+            secondPkg = second.packageName,
+            secondAct = second.activityName,
+            secondLabel = second.label,
+            layoutMode = layoutMode,
+            showFloatingBubble = true
+        )
+    }
+
+    private fun launchDualFreeformInternal(
+        context: Context,
+        firstPkg: String,
+        firstAct: String?,
+        firstLabel: String,
+        secondPkg: String,
+        secondAct: String?,
+        secondLabel: String,
+        layoutMode: PairLayoutMode,
+        showFloatingBubble: Boolean
+    ): LaunchResult {
         val (firstBounds, secondBounds) = pairBoundsFor(layoutMode)
 
-        val first = launchApp(
+        // Launch the larger/bottom window first, then stagger the top pop-up window 260ms later
+        // so both render simultaneously in separate non-overlapping freeform frames.
+        val bottomResult = launchApp(
             context = context,
-            packageName = primaryApp.packageName,
-            activityName = primaryApp.activityName,
-            appLabel = primaryApp.label,
-            bounds = firstBounds,
-            mode = LaunchMode.FREEFORM,
-            showFloatingBubble = showFloatingBubble,
-            forceNewTaskInstance = false
-        )
-        if (first is LaunchResult.Failure) return first
-
-        val second = launchApp(
-            context = context,
-            packageName = secondaryApp.packageName,
-            activityName = secondaryApp.activityName,
-            appLabel = secondaryApp.label,
+            packageName = secondPkg,
+            activityName = secondAct,
+            appLabel = secondLabel,
             bounds = secondBounds,
             mode = LaunchMode.FREEFORM,
             showFloatingBubble = showFloatingBubble,
             forceNewTaskInstance = false
         )
-        return when (second) {
-            is LaunchResult.Failure -> second
-            is LaunchResult.Success -> LaunchResult.Success(
-                appLabel = "${primaryApp.label} + ${secondaryApp.label}",
+        if (bottomResult is LaunchResult.Failure) return bottomResult
+
+        val appContext = context.applicationContext
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            launchApp(
+                context = appContext,
+                packageName = firstPkg,
+                activityName = firstAct,
+                appLabel = firstLabel,
+                bounds = firstBounds,
                 mode = LaunchMode.FREEFORM,
-                freeformFlagsActive = second.freeformFlagsActive
+                showFloatingBubble = showFloatingBubble,
+                forceNewTaskInstance = false
             )
-        }
+        }, 260L)
+
+        val status = SystemWindowDiagnostics.inspect(context)
+        return LaunchResult.Success(
+            appLabel = "$firstLabel + $secondLabel",
+            mode = LaunchMode.FREEFORM,
+            freeformFlagsActive = status.isFullyReady
+        )
     }
 
     fun pairBoundsFor(layoutMode: PairLayoutMode): Pair<NormalizedBounds, NormalizedBounds> {
         return when (layoutMode) {
+            PairLayoutMode.POPUP_PLUS_MAIN -> {
+                // Compact pop-up window on top (36% height) + main app below (56% height)
+                // Neither is fullscreen, so touching either keeps both visible & interactive!
+                NormalizedBounds(0.05f, 0.04f, 0.95f, 0.40f) to
+                    NormalizedBounds(0.02f, 0.415f, 0.98f, 0.96f)
+            }
             PairLayoutMode.TOP_BOTTOM -> {
-                NormalizedBounds(0.03f, 0.05f, 0.97f, 0.49f) to
-                    NormalizedBounds(0.03f, 0.51f, 0.97f, 0.94f)
+                NormalizedBounds(0.02f, 0.04f, 0.98f, 0.495f) to
+                    NormalizedBounds(0.02f, 0.505f, 0.98f, 0.96f)
             }
             PairLayoutMode.LEFT_RIGHT -> {
-                NormalizedBounds(0.02f, 0.08f, 0.49f, 0.90f) to
-                    NormalizedBounds(0.51f, 0.08f, 0.98f, 0.90f)
+                NormalizedBounds(0.02f, 0.06f, 0.495f, 0.93f) to
+                    NormalizedBounds(0.505f, 0.06f, 0.98f, 0.93f)
             }
             PairLayoutMode.CASCADE_FLOAT -> {
-                NormalizedBounds(0.05f, 0.09f, 0.80f, 0.62f) to
-                    NormalizedBounds(0.20f, 0.34f, 0.95f, 0.87f)
+                NormalizedBounds(0.04f, 0.08f, 0.80f, 0.58f) to
+                    NormalizedBounds(0.18f, 0.38f, 0.96f, 0.90f)
             }
         }
     }

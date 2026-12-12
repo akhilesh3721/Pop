@@ -55,10 +55,13 @@ import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Splitscreen
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -95,6 +98,7 @@ import com.example.model.ActivePoppedApp
 import com.example.model.AppFilter
 import com.example.model.InstalledAppInfo
 import com.example.model.LaunchMode
+import com.example.model.PairLayoutMode
 import com.example.model.SystemWindowStatus
 import com.example.model.ThemePreference
 import com.example.model.WindowPreset
@@ -102,6 +106,7 @@ import com.example.system.SystemWindowDiagnostics
 import com.example.ui.PopFrameUiState
 import com.example.ui.components.AppIconImage
 import com.example.ui.components.MiniPresetGlyph
+import com.example.ui.components.PairPreviewGlyph
 import com.example.ui.components.bouncyClickable
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -115,7 +120,9 @@ fun LaunchScreen(
     onToggleFloatingBubble: (Boolean) -> Unit,
     onResumeActiveBubble: (ActivePoppedApp) -> Unit,
     onDismissActiveBubble: (String) -> Unit,
+    onTileActiveBubbles: () -> Unit,
     onHideAllBubbles: () -> Unit,
+    onLaunchDualApps: (InstalledAppInfo, InstalledAppInfo, PairLayoutMode) -> Unit,
     onCycleTheme: () -> Unit,
     onRefreshApps: () -> Unit,
     onLaunchApp: (InstalledAppInfo, LaunchMode?) -> Unit,
@@ -128,6 +135,7 @@ fun LaunchScreen(
 ) {
     val context = LocalContext.current
     var sheetApp by remember { mutableStateOf<InstalledAppInfo?>(null) }
+    var showDualLaunchDialog by remember { mutableStateOf(false) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -168,8 +176,18 @@ fun LaunchScreen(
                 },
                 onResumeBubble = onResumeActiveBubble,
                 onRemoveBubble = onDismissActiveBubble,
+                onTileBoth = onTileActiveBubbles,
                 onHideAll = onHideAllBubbles
             )
+        }
+
+        // 1-Tap No-Root Simultaneous Dual-App Card
+        if (uiState.allApps.size >= 2) {
+            item(key = "dual_live_card", contentType = "dual_live") {
+                DualSimultaneousCard(
+                    onOpenDualPicker = { showDualLaunchDialog = true }
+                )
+            }
         }
 
         // System Freeform / Force-Resizable Readiness Pill
@@ -483,6 +501,64 @@ fun LaunchScreen(
             }
         }
     }
+    if (showDualLaunchDialog && uiState.allApps.size >= 2) {
+        QuickDualLaunchDialog(
+            apps = uiState.allApps,
+            pinnedPackages = uiState.settings.pinnedPackages,
+            onDismiss = { showDualLaunchDialog = false },
+            onLaunchBoth = { topApp, bottomApp, layout ->
+                showDualLaunchDialog = false
+                onLaunchDualApps(topApp, bottomApp, layout)
+            }
+        )
+    }
+}
+
+@Composable
+private fun DualSimultaneousCard(
+    onOpenDualPicker: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .bouncyClickable(onClick = onOpenDualPicker)
+            .testTag("dual_simultaneous_card")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            PairPreviewGlyph(layoutMode = PairLayoutMode.POPUP_PLUS_MAIN, active = true)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Keep 2 Apps Open Together",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "No-root dual freeform: neither app closes or hides when you tap the other",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.primaryContainer
+            ) {
+                Text(
+                    text = "Open 2",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -494,6 +570,7 @@ private fun FloatingBubbleControlCard(
     onToggleEnabled: (Boolean) -> Unit,
     onResumeBubble: (ActivePoppedApp) -> Unit,
     onRemoveBubble: (String) -> Unit,
+    onTileBoth: () -> Unit,
     onHideAll: () -> Unit
 ) {
     val accent = if (overlayGranted && bubbleEnabled) {
@@ -587,20 +664,40 @@ private fun FloatingBubbleControlCard(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Active Bubbles (${activeBubbles.size}) — Tap to Resume",
+                            text = "Active Bubbles (${activeBubbles.size})",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        TextButton(
-                            onClick = onHideAll,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            modifier = Modifier.testTag("hide_all_bubbles_button")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = stringResource(R.string.bubble_hide_all),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.error
-                            )
+                            if (activeBubbles.size >= 2) {
+                                FilledTonalButton(
+                                    onClick = onTileBoth,
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                    modifier = Modifier
+                                        .height(32.dp)
+                                        .testTag("tile_active_bubbles_button")
+                                ) {
+                                    Text(
+                                        text = "Keep 2 Open",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            }
+                            TextButton(
+                                onClick = onHideAll,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.testTag("hide_all_bubbles_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.bubble_hide_all),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
 
@@ -1175,4 +1272,207 @@ private fun SheetActionItem(
             .clickable(onClick = onClick)
             .testTag(testTag)
     )
+}
+
+@Composable
+private fun QuickDualLaunchDialog(
+    apps: List<InstalledAppInfo>,
+    pinnedPackages: Set<String>,
+    onDismiss: () -> Unit,
+    onLaunchBoth: (InstalledAppInfo, InstalledAppInfo, PairLayoutMode) -> Unit
+) {
+    val prioritized = remember(apps, pinnedPackages) {
+        apps.sortedByDescending { it.packageName in pinnedPackages }
+    }
+    var topApp by remember { mutableStateOf(prioritized.first()) }
+    var bottomApp by remember { mutableStateOf(prioritized.getOrElse(1) { prioritized.first() }) }
+    var layout by remember { mutableStateOf(PairLayoutMode.POPUP_PLUS_MAIN) }
+    var pickingSlot by remember { mutableStateOf<Int?>(null) }
+    var pickerQuery by remember { mutableStateOf("") }
+
+    val filteredPickerApps = remember(prioritized, pickerQuery) {
+        val q = pickerQuery.trim().lowercase()
+        if (q.isEmpty()) prioritized else prioritized.filter { it.label.lowercase().contains(q) }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = when (pickingSlot) {
+                    1 -> "Choose Top Pop-Up App"
+                    2 -> "Choose Bottom Main App"
+                    else -> "Use 2 Apps Simultaneously"
+                }
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (pickingSlot != null) {
+                    OutlinedTextField(
+                        value = pickerQuery,
+                        onValueChange = { pickerQuery = it },
+                        placeholder = { Text("Filter apps…") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyColumn(modifier = Modifier.height(230.dp)) {
+                        items(filteredPickerApps, key = { "dual_${it.packageName}" }) { app ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        if (pickingSlot == 1) topApp = app else bottomApp = app
+                                        pickingSlot = null
+                                        pickerQuery = ""
+                                    }
+                                    .padding(vertical = 8.dp, horizontal = 6.dp)
+                            ) {
+                                AppIconImage(
+                                    packageName = app.packageName,
+                                    contentDescription = app.label,
+                                    size = 32.dp
+                                )
+                                Text(
+                                    text = app.label,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "Opens both apps in separate non-overlapping freeform windows so tapping one never hides the other.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    DualSlotCard(
+                        title = "Top Pop-Up Window",
+                        app = topApp,
+                        onClick = { pickingSlot = 1 }
+                    )
+                    DualSlotCard(
+                        title = "Bottom Main Window",
+                        app = bottomApp,
+                        onClick = { pickingSlot = 2 }
+                    )
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        listOf(
+                            PairLayoutMode.POPUP_PLUS_MAIN,
+                            PairLayoutMode.TOP_BOTTOM,
+                            PairLayoutMode.LEFT_RIGHT
+                        ).forEach { mode ->
+                            val selected = layout == mode
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { layout = mode }
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
+                                ) {
+                                    PairPreviewGlyph(layoutMode = mode, active = selected)
+                                    Text(
+                                        text = mode.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (pickingSlot == null) {
+                Button(
+                    onClick = { onLaunchBoth(topApp, bottomApp, layout) },
+                    modifier = Modifier.testTag("confirm_launch_both_button")
+                ) {
+                    Text("Launch Both")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = {
+                if (pickingSlot != null) {
+                    pickingSlot = null
+                    pickerQuery = ""
+                } else {
+                    onDismiss()
+                }
+            }) {
+                Text(if (pickingSlot != null) "Back" else "Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+private fun DualSlotCard(
+    title: String,
+    app: InstalledAppInfo,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(10.dp)
+        ) {
+            AppIconImage(packageName = app.packageName, contentDescription = app.label, size = 34.dp)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = app.label,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = "Pick",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
 }
