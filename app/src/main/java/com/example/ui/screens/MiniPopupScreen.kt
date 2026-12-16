@@ -30,11 +30,13 @@ import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -87,6 +89,7 @@ fun MiniPopupScreen(
     onToggleUseShizukuForApps: (Boolean) -> Unit,
     onRequestShizukuPermission: () -> Unit,
     onEnableFlagsViaShizuku: () -> Unit,
+    onRefreshShizuku: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -159,7 +162,8 @@ fun MiniPopupScreen(
                 onToggleUseShizuku = onToggleUseShizukuForApps,
                 onOpenShizukuOrStore = { ShizukuBridge.openShizukuAppOrStore(context) },
                 onRequestPermission = onRequestShizukuPermission,
-                onEnableFlagsNow = onEnableFlagsViaShizuku
+                onEnableFlagsNow = onEnableFlagsViaShizuku,
+                onRefresh = onRefreshShizuku
             )
         }
 
@@ -381,7 +385,8 @@ private fun ShizukuEngineCard(
     onToggleUseShizuku: (Boolean) -> Unit,
     onOpenShizukuOrStore: () -> Unit,
     onRequestPermission: () -> Unit,
-    onEnableFlagsNow: () -> Unit
+    onEnableFlagsNow: () -> Unit,
+    onRefresh: () -> Unit
 ) {
     val isReady = shizukuStatus == ShizukuStatus.READY
     val accent = if (isReady) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
@@ -425,6 +430,16 @@ private fun ShizukuEngineCard(
                         text = "Status: ${shizukuStatus.label}",
                         style = MaterialTheme.typography.labelSmall,
                         color = accent
+                    )
+                }
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier.testTag("refresh_shizuku_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Refresh Shizuku status",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

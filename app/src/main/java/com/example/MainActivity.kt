@@ -297,7 +297,12 @@ fun PopFrameApp(
                                     onCloseActivePopup = viewModel::closeSamsungPopup,
                                     onToggleUseShizukuForApps = viewModel::setUseShizukuPopupForApps,
                                     onRequestShizukuPermission = viewModel::requestShizukuPermission,
-                                    onEnableFlagsViaShizuku = viewModel::enableSystemFlagsViaShizuku
+                                    onEnableFlagsViaShizuku = viewModel::enableSystemFlagsViaShizuku,
+                                    onRefreshShizuku = {
+                                        viewModel.refreshSystemDiagnostics(
+                                            isInMultiWindow = SystemWindowDiagnostics.isActivityInMultiWindow(context)
+                                        )
+                                    }
                                 )
                             }
                             composable(PopFrameDestination.STAGE.route) {
