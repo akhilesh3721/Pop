@@ -320,7 +320,6 @@ class PopFrameViewModel(application: Application) : AndroidViewModel(application
             activityName = app.activityName,
             label = app.label
         )
-        _events.tryEmit(PopFrameEvent.ShowMessage("Popped ${app.label} in Samsung-style always-on-top window"))
     }
 
     fun resumePoppedBubble(app: ActivePoppedApp) {
@@ -465,14 +464,13 @@ class PopFrameViewModel(application: Application) : AndroidViewModel(application
             state.shizukuStatus == ShizukuStatus.READY &&
             SystemWindowDiagnostics.canDrawOverlays(appContext)
         ) {
-            SamsungPopupWindowService.openShizukuAppPopup(
+            val started = SamsungPopupWindowService.openShizukuAppPopup(
                 context = appContext,
                 packageName = app.packageName,
                 activityName = app.activityName,
                 label = app.label
             )
-            _events.tryEmit(PopFrameEvent.ShowMessage("Popped ${app.label} (Always-On-Top via Shizuku)"))
-            return
+            if (started) return
         }
 
         val bounds = overrideBounds ?: state.effectiveBoundsFor(app.packageName)

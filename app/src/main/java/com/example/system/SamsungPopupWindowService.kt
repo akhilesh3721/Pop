@@ -110,6 +110,7 @@ class SamsungPopupWindowService : Service() {
     private var shizukuService: IPopFrameShizukuService? = null
     private var virtualDisplayId: Int = -1
     private var shizukuTouchDownTime: Long = 0L
+    private val inputExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     private var bubbleSnapAnimator: ValueAnimator? = null
 
@@ -193,6 +194,7 @@ class SamsungPopupWindowService : Service() {
         removeViewSafely(miniBubbleView)
         windowRoot = null
         miniBubbleView = null
+        inputExecutor.shutdownNow()
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -678,7 +680,7 @@ class SamsungPopupWindowService : Service() {
                 val vdId = virtualDisplayId
                 val svc = shizukuService
                 if (vdId > 0 && svc != null) {
-                    serviceScope.launch(Dispatchers.IO) {
+                    inputExecutor.execute {
                         runCatching { svc.injectKeyEvent(vdId, KeyEvent.KEYCODE_BACK) }
                     }
                 }
@@ -962,12 +964,10 @@ class SamsungPopupWindowService : Service() {
                     }
 
                     if (createdId <= 0) {
-                        statusLabel.text = "VirtualDisplay blocked by OEM ROM.\nFalling back to standard freeform pop-up…"
-                        Toast.makeText(
-                            applicationContext,
-                            "VirtualDisplay unavailable on this ROM — launching standard pop-up",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        val reason = withContext(Dispatchers.IO) {
+                            runCatching { svc.lastError }.getOrDefault("")
+                        }
+                        android.util.Log.w("PopFrameVD", "VirtualDisplay fallback: $reason")
                         WindowLauncher.launchApp(
                             context = applicationContext,
                             packageName = packageName,
@@ -977,6 +977,11 @@ class SamsungPopupWindowService : Service() {
                             mode = com.example.model.LaunchMode.FREEFORM,
                             showFloatingBubble = true
                         )
+                        Toast.makeText(
+                            applicationContext,
+                            "Popped $label in native floating window",
+                            Toast.LENGTH_SHORT
+                        ).show()
                         stopSelfSafely()
                         return@launch
                     }
@@ -989,7 +994,21 @@ class SamsungPopupWindowService : Service() {
                     if (launched) {
                         statusLabel.visibility = View.GONE
                     } else {
-                        statusLabel.text = "Could not launch $label onto virtual display."
+                        WindowLauncher.launchApp(
+                            context = applicationContext,
+                            packageName = packageName,
+                            activityName = activityName,
+                            appLabel = label,
+                            bounds = com.example.model.NormalizedBounds.DEFAULT_CENTER_POPUP,
+                            mode = com.example.model.LaunchMode.FREEFORM,
+                            showFloatingBubble = true
+                        )
+                        Toast.makeText(
+                            applicationContext,
+                            "Popped $label in native floating window",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        stopSelfSafely()
                     }
                 }
             }
@@ -1007,7 +1026,7 @@ class SamsungPopupWindowService : Service() {
             override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
         }
 
-        // Forward real touch coordinates directly into the popped app's VirtualDisplay!
+        // Forward real touch coordinates in strict FIFO order directly into the VirtualDisplay!
         textureView.setOnTouchListener { _, event ->
             val vdId = virtualDisplayId
             val svc = shizukuService
@@ -1022,7 +1041,7 @@ class SamsungPopupWindowService : Service() {
             val x = event.x
             val y = event.y
 
-            serviceScope.launch(Dispatchers.IO) {
+            inputExecutor.execute {
                 runCatching {
                     svc.injectTouchEvent(vdId, action, x, y, downTime, now)
                 }
@@ -1040,14 +1059,13 @@ class SamsungPopupWindowService : Service() {
         val vdId = virtualDisplayId
         val svc = shizukuService
         val tv = shizukuTextureView
-        val surface = shizukuSurface
-        if (vdId <= 0 || svc == null || tv == null || surface == null) return
+        if (vdId <= 0 || svc == null || tv == null) return
 
         val w = tv.width.coerceAtLeast(320)
         val h = tv.height.coerceAtLeast(320)
         val dpi = (resources.displayMetrics.densityDpi * 0.72f).roundToInt().coerceIn(160, 420)
         serviceScope.launch(Dispatchers.IO) {
-            runCatching { svc.resizeVirtualDisplay(vdId, surface, w, h, dpi) }
+            runCatching { svc.resizeVirtualDisplay(vdId, null, w, h, dpi) }
         }
     }
 

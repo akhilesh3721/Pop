@@ -18,4 +18,6 @@ interface IPopFrameShizukuService {
     boolean injectTouchEvent(int displayId, int action, float x, float y, long downTime, long eventTime) = 6;
 
     boolean injectKeyEvent(int displayId, int keyCode) = 7;
+
+    String getLastError() = 8;
 }

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.hardware.display.VirtualDisplayConfig
 import android.os.Build
 import android.os.SystemClock
 import android.util.SparseArray
@@ -15,20 +16,28 @@ import android.view.Surface
 import kotlin.system.exitProcess
 
 /**
- * Shizuku UserService running inside the no-root ADB/shell process (via Wireless Debugging).
- * Creates trusted VirtualDisplays for true always-on-top Samsung-style app windows, launches
- * arbitrary apps onto those displays, injects display-targeted touch/key events, and toggles
- * global force-resizable flags with one tap.
+ * Shizuku UserService running inside the no-root ADB/shell process (uid=2000, com.android.shell).
+ * Uses a com.android.shell package context (so AppOps uid/package checks pass) and tries
+ * progressive VirtualDisplay flag tiers for maximum compatibility across Android 11-16 ROMs.
  */
 class PopFrameShizukuService : IPopFrameShizukuService.Stub() {
 
     private val virtualDisplays = SparseArray<VirtualDisplay>()
     private var displayCounter = 1
 
+    @Volatile
+    private var lastErrorMessage: String = ""
+
+    init {
+        exemptHiddenApis()
+    }
+
     override fun destroy() {
         releaseAllDisplays()
         exitProcess(0)
     }
+
+    override fun getLastError(): String = lastErrorMessage
 
     override fun enableSystemWindowFlags(): Boolean {
         val commands = listOf(
@@ -38,43 +47,113 @@ class PopFrameShizukuService : IPopFrameShizukuService.Stub() {
         )
         var allOk = true
         for (cmd in commands) {
-            val ok = runShellCommand(cmd)
-            if (!ok) allOk = false
+            if (!runShellCommand(cmd)) allOk = false
         }
         return allOk
     }
 
     @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
     override fun createVirtualDisplay(surface: Surface?, width: Int, height: Int, dpi: Int): Int {
-        if (surface == null) return -1
+        if (surface == null || !surface.isValid) {
+            lastErrorMessage = "Invalid Surface"
+            return -1
+        }
         val safeW = width.coerceIn(240, 2400)
         val safeH = height.coerceIn(240, 2400)
         val safeDpi = dpi.coerceIn(120, 640)
 
-        val ctx = obtainSystemContext() ?: return -1
-        val dm = ctx.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return -1
+        val ctx = obtainShellContext()
+        if (ctx == null) {
+            lastErrorMessage = "Failed to obtain com.android.shell context"
+            return -1
+        }
+        val dm = ctx.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        if (dm == null) {
+            lastErrorMessage = "DisplayManager unavailable"
+            return -1
+        }
 
         val name = "PopFrameVD_${displayCounter++}"
-        val trustedFlags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION or
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
-            VIRTUAL_DISPLAY_FLAG_TRUSTED or
-            VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH
+        val errors = mutableListOf<String>()
 
-        val vd = runCatching {
-            dm.createVirtualDisplay(name, safeW, safeH, safeDpi, surface, trustedFlags)
-        }.getOrNull() ?: runCatching {
-            val fallbackFlags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
+        // Progressive flag tiers from most capable to most permissive for uid=2000 (com.android.shell)
+        val flagTiers = listOf(
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
+                VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH or
+                VIRTUAL_DISPLAY_FLAG_TRUSTED,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
+                VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION or
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
-            dm.createVirtualDisplay(name, safeW, safeH, safeDpi, surface, fallbackFlags)
-        }.getOrNull() ?: return -1
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
+                VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
+            0
+        )
 
-        val displayId = vd.display?.displayId ?: return -1
+        var created: VirtualDisplay? = null
+        for (flags in flagTiers) {
+            created = tryCreateVirtualDisplay(dm, name, safeW, safeH, safeDpi, surface, flags, errors)
+            if (created != null && (created.display?.displayId ?: -1) > 0) {
+                break
+            } else {
+                created?.release()
+                created = null
+            }
+        }
+
+        if (created == null) {
+            lastErrorMessage = errors.lastOrNull() ?: "VirtualDisplay creation denied by ROM"
+            return -1
+        }
+
+        val displayId = created.display?.displayId ?: -1
+        if (displayId <= 0) {
+            created.release()
+            lastErrorMessage = "Invalid VirtualDisplay ID ($displayId)"
+            return -1
+        }
+
+        lastErrorMessage = ""
         synchronized(virtualDisplays) {
-            virtualDisplays.put(displayId, vd)
+            virtualDisplays.put(displayId, created)
         }
         return displayId
+    }
+
+    private fun tryCreateVirtualDisplay(
+        dm: DisplayManager,
+        name: String,
+        width: Int,
+        height: Int,
+        dpi: Int,
+        surface: Surface,
+        flags: Int,
+        errors: MutableList<String>
+    ): VirtualDisplay? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val viaConfig = runCatching {
+                val cfg = VirtualDisplayConfig.Builder(name, width, height, dpi)
+                    .setSurface(surface)
+                    .setFlags(flags)
+                    .build()
+                dm.createVirtualDisplay(cfg)
+            }.onFailure { err ->
+                errors.add("flags=$flags: ${err.javaClass.simpleName}: ${err.message}")
+            }.getOrNull()
+            if (viaConfig != null) return viaConfig
+        }
+
+        return runCatching {
+            dm.createVirtualDisplay(name, width, height, dpi, surface, flags)
+        }.onFailure { err ->
+            errors.add("flags=$flags: ${err.javaClass.simpleName}: ${err.message}")
+        }.getOrNull()
     }
 
     override fun resizeVirtualDisplay(
@@ -90,7 +169,7 @@ class PopFrameShizukuService : IPopFrameShizukuService.Stub() {
         synchronized(virtualDisplays) {
             val vd = virtualDisplays.get(displayId) ?: return
             runCatching {
-                if (surface != null) {
+                if (surface != null && surface.isValid) {
                     vd.surface = surface
                 }
                 vd.resize(safeW, safeH, safeDpi)
@@ -136,7 +215,11 @@ class PopFrameShizukuService : IPopFrameShizukuService.Stub() {
                 safePkg
             )
         }
-        return runShellCommand(cmd)
+        val ok = runShellCommand(cmd)
+        if (!ok) {
+            lastErrorMessage = "am start --display $displayId failed for $safePkg"
+        }
+        return ok
     }
 
     @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
@@ -187,16 +270,58 @@ class PopFrameShizukuService : IPopFrameShizukuService.Stub() {
         }
     }
 
+    /**
+     * Returns a Context whose package name is "com.android.shell" (matching uid=2000).
+     * Using the raw systemContext ("android", uid=1000) causes AppOpsManager.checkPackage
+     * SecurityExceptions inside DisplayManagerService on Android 12-16.
+     */
     @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
-    private fun obtainSystemContext(): Context? {
-        return runCatching {
+    private fun obtainShellContext(): Context? {
+        val sysCtx = runCatching {
             val atClass = Class.forName("android.app.ActivityThread")
             var currentThread = atClass.getMethod("currentActivityThread").invoke(null)
             if (currentThread == null) {
                 currentThread = atClass.getMethod("systemMain").invoke(null)
             }
             atClass.getMethod("getSystemContext").invoke(currentThread) as? Context
-        }.getOrNull()
+        }.getOrNull() ?: return null
+
+        return runCatching {
+            sysCtx.createPackageContext(
+                "com.android.shell",
+                Context.CONTEXT_IGNORE_SECURITY
+            )
+        }.getOrDefault(sysCtx)
+    }
+
+    /**
+     * Unlocks hidden framework reflection (ActivityThread, InputEvent.setDisplayId,
+     * InputManagerGlobal) inside the uid=2000 Shizuku UserService process on Android 9-16.
+     */
+    @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
+    private fun exemptHiddenApis() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+        runCatching {
+            val forName = Class::class.java.getDeclaredMethod("forName", String::class.java)
+            val getDeclaredMethod = Class::class.java.getDeclaredMethod(
+                "getDeclaredMethod",
+                String::class.java,
+                emptyArray<Class<*>>().javaClass
+            )
+            val vmRuntimeClass = forName.invoke(null, "dalvik.system.VMRuntime") as Class<*>
+            val getRuntime = getDeclaredMethod.invoke(
+                vmRuntimeClass,
+                "getRuntime",
+                emptyArray<Class<*>>()
+            ) as java.lang.reflect.Method
+            val setHiddenApiExemptions = getDeclaredMethod.invoke(
+                vmRuntimeClass,
+                "setHiddenApiExemptions",
+                arrayOf(emptyArray<String>().javaClass)
+            ) as java.lang.reflect.Method
+            val runtime = getRuntime.invoke(null)
+            setHiddenApiExemptions.invoke(runtime, arrayOf("L"))
+        }
     }
 
     @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
@@ -210,7 +335,6 @@ class PopFrameShizukuService : IPopFrameShizukuService.Stub() {
 
     @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
     private fun injectViaInputManager(event: InputEvent): Boolean {
-        // Android 14+ (API 34+) moved singleton to InputManagerGlobal
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val globalOk = runCatching {
                 val cls = Class.forName("android.hardware.input.InputManagerGlobal")
@@ -225,7 +349,6 @@ class PopFrameShizukuService : IPopFrameShizukuService.Stub() {
             if (globalOk != null) return globalOk
         }
 
-        // Android 7-13 fallback: InputManager.getInstance()
         return runCatching {
             val cls = Class.forName("android.hardware.input.InputManager")
             val instance = cls.getMethod("getInstance").invoke(null)
@@ -243,8 +366,7 @@ class PopFrameShizukuService : IPopFrameShizukuService.Stub() {
             val process = ProcessBuilder(*command)
                 .redirectErrorStream(true)
                 .start()
-            val exitCode = process.waitFor()
-            exitCode == 0
+            process.waitFor() == 0
         }.getOrDefault(false)
     }
 
